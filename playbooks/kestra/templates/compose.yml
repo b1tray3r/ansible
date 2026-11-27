@@ -1,0 +1,47 @@
+---
+# Rendered by playbooks/kestra/setup.yml — do not edit on the host.
+name: kestra
+
+networks:
+  internal:
+    external: true
+
+volumes:
+  kestra_data:
+  kestra_db:
+
+services:
+  kestra:
+    image: "{{ KESTRA_IMAGE | default('kestra/kestra:latest') }}"
+    container_name: kestra
+    pull_policy: always
+    user: root
+    restart: unless-stopped
+    command: server local
+    environment:
+      KESTRA_CONFIGURATION: |
+        kestra:
+          server:
+            basic-auth:
+              enabled: true
+              username: "{{ KESTRA_AUTH_USER }}"
+              password: "{{ KESTRA_AUTH_PASS }}"
+      SECRET_GIT_TOKEN: "{{ KESTRA_GIT_TOKEN | b64encode }}"
+      SECRET_NTFY_TOKEN: "{{ KESTRA_NTFY_TOKEN | b64encode }}"
+    networks:
+      - internal
+    volumes:
+      - kestra_data:/app/storage
+      - kestra_db:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp:/tmp
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.kestra.entrypoints=internal-https
+      - "traefik.http.routers.kestra.rule=Host(`{{ KESTRA_HOST | default('kestra.home.borgardt.me') }}`)"
+      - traefik.http.routers.kestra.tls=true
+      - traefik.http.routers.kestra.tls.certresolver=letsencrypt
+      - traefik.http.routers.kestra.tls.options=default
+      - traefik.http.routers.kestra.service=kestra
+      - traefik.http.services.kestra.loadbalancer.server.port=8080

@@ -1,0 +1,97 @@
+---
+# Deploy Kestra on the homelab NAS and wire it to the git flow repo.
+#
+# Required vars (vaulted, in inventories/host_vars/homelab.yml):
+#   KESTRA_AUTH_USER   e.g. admin@home.borgardt.me   (basic-auth login)
+#   KESTRA_AUTH_PASS   strong pw (>=8, upper+lower+digit+special)
+#   KESTRA_GIT_TOKEN   Forgejo token with read access to aborgardt/kestra
+#   KESTRA_NTFY_TOKEN  ntfy access token for topic 'luna'
+# Optional:
+#   KESTRA_HOST        default kestra.home.borgardt.me
+#   KESTRA_DATA_PATH   default /media/2tb1/docker/stacks/kestra
+#   KESTRA_IMAGE       default kestra/kestra:latest
+#
+# Run: ./venv/bin/ansible-playbook -i inventories -l homelab \
+#        playbooks/kestra/setup.yml --ask-vault-pass
+
+- hosts: homelab_group
+  become: true
+  vars:
+    KESTRA_DATA_PATH: "{{ KESTRA_DATA_PATH | default('/media/2tb1/docker/stacks/kestra') }}"
+    KESTRA_HOST: "{{ KESTRA_HOST | default('kestra.home.borgardt.me') }}"
+    kestra_base_url: "https://{{ KESTRA_HOST | default('kestra.home.borgardt.me') }}"
+    notify_service: kestra
+  tasks:
+    - name: Ensure kestra stack dir exists
+      ansible.builtin.file:
+        path: "{{ KESTRA_DATA_PATH }}"
+        state: directory
+        mode: "0750"
+
+    - name: Render compose.yml
+      ansible.builtin.template:
+        src: templates/compose.yml
+        dest: "{{ KESTRA_DATA_PATH }}/compose.yml"
+        owner: root
+        group: root
+        mode: "0640"
+
+    - name: Start / update kestra stack
+      community.docker.docker_compose_v2:
+        project_name: kestra
+        project_src: "{{ KESTRA_DATA_PATH }}"
+        state: present
+        pull: always
+
+    - name: Wait for Kestra API (authenticated) to be ready
+      ansible.builtin.uri:
+        url: "{{ kestra_base_url }}/api/v1/main/flows/search?size=1"
+        method: GET
+        user: "{{ KESTRA_AUTH_USER }}"
+        password: "{{ KESTRA_AUTH_PASS }}"
+        force_basic_auth: true
+        status_code: 200
+      register: kestra_ready
+      retries: 30
+      delay: 5
+      until: kestra_ready.status == 200
+
+    - name: Create git-sync flow (system namespace)
+      ansible.builtin.uri:
+        url: "{{ kestra_base_url }}/api/v1/main/flows"
+        method: POST
+        user: "{{ KESTRA_AUTH_USER }}"
+        password: "{{ KESTRA_AUTH_PASS }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: application/x-yaml
+        body: "{{ lookup('ansible.builtin.file', 'files/git-sync.yml') }}"
+        status_code: [200, 201, 409, 422]
+      register: gitsync_create
+      changed_when: gitsync_create.status in [200, 201]
+
+    - name: Update git-sync flow if it already exists
+      ansible.builtin.uri:
+        url: "{{ kestra_base_url }}/api/v1/main/flows/system/git-sync"
+        method: PUT
+        user: "{{ KESTRA_AUTH_USER }}"
+        password: "{{ KESTRA_AUTH_PASS }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: application/x-yaml
+        body: "{{ lookup('ansible.builtin.file', 'files/git-sync.yml') }}"
+        status_code: [200, 201]
+      when: gitsync_create.status in [409, 422]
+
+    - name: Trigger an immediate git-sync (pull flows from repo now)
+      ansible.builtin.uri:
+        url: "{{ kestra_base_url }}/api/v1/main/executions/system/git-sync"
+        method: POST
+        user: "{{ KESTRA_AUTH_USER }}"
+        password: "{{ KESTRA_AUTH_PASS }}"
+        force_basic_auth: true
+        status_code: [200, 201]
+      changed_when: true
+
+    - name: Notify completion
+      ansible.builtin.include_tasks: ../tasks/notify-ntfy.yml

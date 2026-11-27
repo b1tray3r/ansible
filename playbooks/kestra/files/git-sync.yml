@@ -1,0 +1,25 @@
+id: git-sync
+namespace: system
+
+description: |
+  Bootstrap flow. Mirrors flows/homelab/ from the kestra git repo into the
+  homelab namespace every 5 minutes. Managed by Ansible
+  (playbooks/kestra/setup.yml); the workload flows themselves live in git.
+
+tasks:
+  - id: sync
+    type: io.kestra.plugin.git.SyncFlows
+    url: https://git.borgardt.me/aborgardt/kestra.git
+    branch: master
+    username: luna
+    password: "{{ secret('GIT_TOKEN') }}"
+    targetNamespace: homelab
+    gitDirectory: flows/homelab
+    includeChildNamespaces: true
+    delete: true
+    dryRun: false
+
+triggers:
+  - id: schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "*/5 * * * *"
