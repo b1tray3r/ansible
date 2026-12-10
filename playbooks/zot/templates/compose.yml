@@ -1,0 +1,29 @@
+---
+# Rendered by playbooks/zot/setup.yml — do not edit on the host.
+name: zot
+
+networks:
+  internal:
+    external: true
+
+services:
+  zot:
+    image: "{{ zot_image }}"
+    container_name: zot
+    pull_policy: always
+    restart: unless-stopped
+    networks:
+      - internal
+    volumes:
+      - "{{ zot_data_path }}/data:/var/lib/registry"
+      - "{{ zot_data_path }}/config.json:/etc/zot/config.json:ro"
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.zot.entrypoints=internal-https
+      - "traefik.http.routers.zot.rule=Host(`{{ zot_host }}`)"
+      - traefik.http.routers.zot.tls=true
+      - traefik.http.routers.zot.tls.certresolver=letsencrypt
+      - traefik.http.routers.zot.tls.options=default
+      - traefik.http.routers.zot.service=zot
+      - traefik.http.services.zot.loadbalancer.server.port=5000

@@ -1,0 +1,101 @@
+---
+# Deploy zot (OCI container registry) on the homelab NAS and expose it via the
+# existing homelab Traefik at https://registry.home.borgardt.me.
+#
+# zot is a single-binary OCI registry with a built-in web UI (no DB, no extra
+# containers). No authentication: the registry is open for pull+push to anyone
+# on the LAN.
+#
+# Override vars (inventories/host_vars/homelab.yml or -e):
+#   ZOT_HOST        default registry.home.borgardt.me
+#   ZOT_DATA_PATH   default /media/2tb1/docker/stacks/zot
+#   ZOT_IMAGE       default ghcr.io/project-zot/zot:v2.1.24
+#
+# The homelab fleet runs on ROOTFUL podman; /run/podman/podman.sock is
+# root:root, so the compose step needs become (root). aborgardt has
+# NOPASSWD:ALL via /etc/sudoers.d/aborgardt — no --ask-become-pass needed.
+# The compose CLI is pointed at podman's docker-compatible API, the same
+# wiring as the /usr/local/bin/podman-compose wrapper on the host.
+#
+# Run: ./venv/bin/ansible-playbook -i inventories -l homelab \
+#        playbooks/zot/setup.yml
+
+- hosts: homelab_group
+  vars:
+    # Internal names differ from the override names on purpose: a play var
+    # referencing itself (ZOT_DATA_PATH: "{{ ZOT_DATA_PATH | default(...) }}")
+    # recurses infinitely when nothing overrides it.
+    zot_data_path: "{{ ZOT_DATA_PATH | default('/media/2tb1/docker/stacks/zot') }}"
+    zot_host: "{{ ZOT_HOST | default('registry.home.borgardt.me') }}"
+    zot_image: "{{ ZOT_IMAGE | default('ghcr.io/project-zot/zot:v2.1.24') }}"
+    zot_podman_socket: unix:///run/podman/podman.sock
+  tasks:
+    - name: Ensure zot stack dir exists
+      ansible.builtin.file:
+        path: "{{ zot_data_path }}"
+        state: directory
+        mode: "0750"
+
+    - name: Ensure zot registry data dir exists
+      ansible.builtin.file:
+        path: "{{ zot_data_path }}/data"
+        state: directory
+        mode: "0750"
+
+    - name: Render zot config.json
+      become: true
+      ansible.builtin.template:
+        src: templates/config.json
+        dest: "{{ zot_data_path }}/config.json"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Render compose.yml
+      become: true
+      ansible.builtin.template:
+        src: templates/compose.yml
+        dest: "{{ zot_data_path }}/compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Check that the 'internal' network exists on rootful podman
+      become: true
+      ansible.builtin.command:
+        cmd: podman network inspect internal
+      register: zot_internal_net
+      changed_when: false
+      failed_when: false
+
+    - name: Fail early when the 'internal' network is missing
+      become: true
+      ansible.builtin.assert:
+        that: zot_internal_net.rc == 0
+        fail_msg: >-
+          podman network 'internal' not found on {{ inventory_hostname }}.
+          Traefik and every stack attach to it — create it first
+          (sudo podman network create internal), then re-run.
+        success_msg: podman network 'internal' present
+
+    - name: Start / update zot stack
+      become: true
+      community.docker.docker_compose_v2:
+        project_name: zot
+        project_src: "{{ zot_data_path }}"
+        state: present
+        pull: always
+        docker_host: "{{ zot_podman_socket }}"
+
+    - name: Wait for the zot registry API to answer
+      ansible.builtin.uri:
+        url: "https://{{ zot_host }}/v2/"
+        status_code: 200
+      register: zot_ready
+      retries: 24
+      delay: 5
+      until: zot_ready.status == 200
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      when: not ansible_check_mode
