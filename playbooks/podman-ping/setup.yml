@@ -1,0 +1,22 @@
+---
+# Let rootless podman containers ping (ICMP).
+#
+# Rootless networking (pasta) sends a container's ICMP echo through host
+# ping sockets, which the kernel default (`ping_group_range = 1 0`) forbids
+# for everyone. Under rootful docker this never mattered; under rootless
+# podman every ping from a container fails, e.g. homepage's `ping:` status
+# dots all go red. This sets the usual distro default (all groups).
+#
+# Run: ./venv/bin/ansible-playbook -i inventories -l homelab \
+#        playbooks/podman-ping/setup.yml
+
+- hosts: homelab_group
+  become: true
+  tasks:
+    - name: Allow ICMP ping sockets for all groups
+      ansible.posix.sysctl:
+        name: net.ipv4.ping_group_range
+        value: "0 2147483647"
+        sysctl_file: /etc/sysctl.d/60-ping-group-range.conf
+        sysctl_set: true
+        state: present
