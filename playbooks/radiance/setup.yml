@@ -1,0 +1,134 @@
+---
+# Deploy Radiance (LLM server, AMD GPU) as a rootless podman quadlet under luna.
+#
+# The container needs the GPU (/dev/kfd, /dev/dri) and luna's render/video
+# groups. Rootless podman only keeps those groups with crun (`GroupAdd=keep-groups`
+# is ignored by runc), and radiance pins host memory, so memlock must be
+# unlimited all the way down: limits.d (shells), user@UID drop-in (boot) and a
+# live prlimit on the running user manager (no restart of luna's services).
+#
+# Expects on the host: /data/radiance/{.env,radiance.yaml,models/} (.env holds
+# RADIANCE_API_KEY, readable by group luna).
+#
+# Run: ./venv/bin/ansible-playbook -i inventories -l hermes \
+#        playbooks/radiance/setup.yml
+
+- hosts: gpu_group
+  become: true
+  vars:
+    radiance_user: luna
+    radiance_image: docker.io/stilldeadcode/radiance:2.7.0
+    radiance_dir: /data/radiance
+    radiance_port: 8083 # set in radiance.yaml; only used for the health check
+  tasks:
+    - name: Install crun (runc drops keep-groups -> no GPU access)
+      ansible.builtin.apt:
+        name: crun
+        state: present
+
+    - name: Look up the service user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ radiance_user }}"
+
+    - name: Set uid fact
+      ansible.builtin.set_fact:
+        radiance_uid: "{{ getent_passwd[radiance_user][1] }}"
+
+    - name: Unlimited memlock for interactive sessions
+      ansible.builtin.copy:
+        dest: /etc/security/limits.d/{{ radiance_user }}-memlock.conf
+        content: "{{ radiance_user }} - memlock unlimited\n"
+        mode: "0644"
+
+    - name: Unlimited memlock for the user manager (applies on next start)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/user@{{ radiance_uid }}.service.d/memlock.conf
+        content: "[Service]\nLimitMEMLOCK=infinity\n"
+        mode: "0644"
+      notify: Raise memlock of the running user manager
+
+    - name: Keep the user manager running without a login
+      ansible.builtin.command: loginctl enable-linger {{ radiance_user }}
+      args:
+        creates: /var/lib/systemd/linger/{{ radiance_user }}
+
+    - name: Apply memlock before the container starts
+      ansible.builtin.meta: flush_handlers
+
+    # A user manager started before luna joined render/video keeps only its
+    # primary group, and every container it starts then runs on the CPU.
+    - name: Read the GPU group ids
+      ansible.builtin.getent:
+        database: group
+
+    - name: Read the groups of the running user manager
+      ansible.builtin.shell: >-
+        grep '^Groups:' /proc/$(systemctl show -p MainPID --value
+        user@{{ radiance_uid }}.service)/status
+      register: radiance_mgr_groups
+      changed_when: false
+
+    - name: User manager must carry render and video
+      ansible.builtin.assert:
+        that:
+          - getent_group.render[1] in radiance_mgr_groups.stdout.split()
+          - getent_group.video[1] in radiance_mgr_groups.stdout.split()
+        fail_msg: >-
+          user@{{ radiance_uid }} started before {{ radiance_user }} joined
+          render/video, so containers it starts cannot see the GPU. Run
+          `systemctl restart user@{{ radiance_uid }}` (restarts all of
+          {{ radiance_user }}'s services and containers) or reboot, then rerun.
+
+    - name: Quadlet dir
+      become: false
+      ansible.builtin.file:
+        path: ~/.config/containers/systemd
+        state: directory
+        mode: "0755"
+
+    - name: Radiance quadlet
+      become: false
+      ansible.builtin.template:
+        src: templates/radiance-qwen4.container.j2
+        dest: ~/.config/containers/systemd/radiance-qwen4.container
+        mode: "0644"
+      notify: Restart radiance
+
+    - name: Start radiance
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ radiance_uid }}
+      ansible.builtin.systemd_service:
+        name: radiance-qwen4.service
+        scope: user
+        state: started
+        daemon_reload: true
+
+    - name: Apply a changed quadlet now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for the model to load
+      ansible.builtin.uri:
+        url: http://127.0.0.1:{{ radiance_port }}/health
+      register: radiance_health
+      retries: 60
+      delay: 10
+      until: radiance_health.status == 200
+
+  handlers:
+    - name: Raise memlock of the running user manager
+      ansible.builtin.shell: |
+        systemctl daemon-reload
+        pid=$(systemctl show -p MainPID --value user@{{ radiance_uid }}.service)
+        [ "$pid" -gt 0 ] && prlimit --pid "$pid" --memlock=unlimited:unlimited || true
+
+    - name: Restart radiance
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ radiance_uid }}
+      ansible.builtin.systemd_service:
+        name: radiance-qwen4.service
+        scope: user
+        state: restarted
+        daemon_reload: true

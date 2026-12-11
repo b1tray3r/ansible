@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Radiance LLM server (AMD GPU)
+
+[Container]
+ContainerName=radiance-qwen4
+Image={{ radiance_image }}
+GlobalArgs=--runtime=crun
+Network=host
+EnvironmentFile={{ radiance_dir }}/.env
+Environment=GPU_MAX_HEAP_SIZE=100 GPU_MAX_ALLOC_PERCENT=100
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+SeccompProfile=unconfined
+Ulimit=memlock=-1:-1
+Volume={{ radiance_dir }}/models:/models:ro
+Volume={{ radiance_dir }}/radiance.yaml:/etc/radiance/radiance.yaml:ro
+Exec=--config /etc/radiance/radiance.yaml
+
+[Service]
+LimitMEMLOCK=infinity
+Restart=always
+# first start may pull the image and load the model
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
