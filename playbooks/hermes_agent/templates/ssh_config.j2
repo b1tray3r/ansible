@@ -1,0 +1,15 @@
+# Managed by ansible — playbooks/hermes_agent/setup.yml
+# luna@homelab-200 (172.25.0.200), agent service account.
+
+# *.borgardt.me resolves via AdGuard wildcard; force IPv4 (no IPv6 route here)
+# and accept new host keys non-interactively.
+Host borgardt.me *.borgardt.me
+    AddressFamily inet
+    StrictHostKeyChecking accept-new
+
+# Forgejo: account 'Luna' only knows the luna_ed25519 key (1cZP9FdE...),
+# NOT the host key above — pin the identity per host.
+Host git.borgardt.me
+    User git
+    IdentityFile ~/.ssh/luna_ed25519
+    IdentitiesOnly yes

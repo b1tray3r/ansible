@@ -1,0 +1,5 @@
+# Managed by ansible — playbooks/hermes_agent/setup.yml
+# Source of truth: SSH_CLIENT_KEYS in inventories/host_vars/hermes.yml
+{% for key in SSH_CLIENT_KEYS %}
+{{ key }}
+{% endfor %}

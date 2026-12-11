@@ -1,0 +1,219 @@
+---
+# Set up the hermes agent host (172.25.0.200) — state as of 2026-12-11.
+#
+# Codifies what was built by hand on 2026-12-11:
+#   - luna: the agent's service account (uid 901, home /srv/luna, bash shell,
+#     NOPASSWD sudo, adm+docker groups, subuid/subgid block, linger for
+#     rootless podman) incl. its .ssh (authorized_keys, ssh config, generated
+#     keypairs, id_borgardt.me symlink used by the ansible inventory)
+#   - aborgardt: interactive account — member of group luna (shared workspaces),
+#     its OWN .ssh (sshd StrictModes wants a user-owned authorized_keys and ssh
+#     clients reject group-readable private keys, so the two accounts cannot
+#     share one key store), shell rc + ~/.local symlinked to /srv/luna
+#   - podman installed (rootless, docker drop-in)
+#   - workspace trees under /srv/luna: setgid + group-shared (mode 2775)
+#
+# NOT codified (one-shot migrations, already applied 2026-12-11):
+#   - /home/aborgardt -> /srv/luna workspace + dotfile move (merge script)
+#   - old agent home -> /srv/luna/.hermes.aborgardt (7.4G legacy tree)
+#   - the hermes gateway process itself (no systemd unit yet)
+#
+# Vars (inventories/host_vars/hermes.yml):
+#   SSH_CLIENT_KEYS   public keys allowed for BOTH accounts' authorized_keys
+#
+# Run: ./venv/bin/ansible-playbook -i inventories/hosts.yml -l hermes \
+#        playbooks/hermes_agent/setup.yml --ask-vault-pass
+# (host_vars carry vaulted vars, so the vault pass is required even though
+#  this playbook uses none of them)
+
+- hosts: hermes_agent_group
+  become: true
+  vars:
+    luna_home: /srv/luna
+    luna_uid: 901
+    luna_subid: "165536:65536"
+    aborgardt_groups: adm,cdrom,sudo,dip,video,plugdev,render,lxd,docker,sambashare,luna
+    hermes_workspaces:
+      - storage
+      - tg-workspace
+      - timeflow
+      - go
+      - unbiasedstrata
+      - rustingstrata-bench
+
+  tasks:
+    # ---- luna: the agent's service account ----
+
+    - name: Ensure luna user (agent service account)
+      ansible.builtin.user:
+        name: luna
+        uid: "{{ luna_uid }}"
+        shell: /bin/bash
+        home: "{{ luna_home }}"
+        groups: adm,docker
+        state: present
+
+    - name: Passwordless sudo for luna
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/luna
+        content: "luna ALL=(ALL) NOPASSWD:ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+
+    - name: subuid/subgid range for luna (rootless podman)
+      ansible.builtin.lineinfile:
+        path: "/etc/{{ item }}"
+        regexp: "^luna:"
+        line: "luna:{{ luna_subid }}"
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [subuid, subgid]
+
+    - name: Linger for luna (keeps /run/user/901 alive for rootless podman)
+      ansible.builtin.command: loginctl enable-linger luna
+      args:
+        creates: /var/lib/systemd/linger/luna
+
+    - name: Install podman (rootless, docker drop-in)
+      ansible.builtin.package:
+        name: podman
+        state: present
+
+    # ---- luna .ssh ----
+
+    - name: Ensure luna .ssh dir
+      ansible.builtin.file:
+        path: "{{ luna_home }}/.ssh"
+        state: directory
+        owner: luna
+        group: luna
+        mode: "0700"
+
+    - name: Generate luna keypairs if missing
+      # id_ed25519  = host/self key (InbJAqDN, in SSH_CLIENT_KEYS)
+      # luna_ed25519 = Forgejo account 'Luna' key (1cZP9FdE, registered there)
+      ansible.builtin.command: >-
+        ssh-keygen -t ed25519 -N "" -C {{ item.comment }}
+        -f {{ luna_home }}/.ssh/{{ item.name }}
+      args:
+        creates: "{{ luna_home }}/.ssh/{{ item.name }}"
+      loop:
+        - { name: id_ed25519, comment: luna@homelab-200 }
+        - { name: luna_ed25519, comment: luna@homelab }
+
+    - name: Render luna authorized_keys
+      ansible.builtin.template:
+        src: templates/authorized_keys.j2
+        dest: "{{ luna_home }}/.ssh/authorized_keys"
+        owner: luna
+        group: luna
+        mode: "0600"
+
+    - name: Render luna ssh config
+      ansible.builtin.template:
+        src: templates/ssh_config.j2
+        dest: "{{ luna_home }}/.ssh/config"
+        owner: luna
+        group: luna
+        mode: "0600"
+
+    - name: id_borgardt.me -> id_ed25519 (relative symlink; inventory key)
+      ansible.builtin.file:
+        src: id_ed25519
+        dest: "{{ luna_home }}/.ssh/id_borgardt.me"
+        state: link
+        owner: luna
+        group: luna
+        force: true
+
+    # ---- aborgardt: interactive account ----
+
+    - name: Ensure aborgardt is in group luna (shared workspaces)
+      ansible.builtin.user:
+        name: aborgardt
+        groups: "{{ aborgardt_groups }}"
+        state: present
+
+    - name: Ensure aborgardt .ssh dir (own copy — see StrictModes note above)
+      ansible.builtin.file:
+        path: /home/aborgardt/.ssh
+        state: directory
+        owner: aborgardt
+        group: aborgardt
+        mode: "0700"
+
+    - name: Generate aborgardt keypair if missing
+      ansible.builtin.command: >-
+        ssh-keygen -t ed25519 -N "" -C aborgardt@homelab
+        -f /home/aborgardt/.ssh/id_ed25519
+      args:
+        creates: /home/aborgardt/.ssh/id_ed25519
+
+    - name: aborgardt gets the Forgejo key (copy luna's luna_ed25519 if missing)
+      ansible.builtin.copy:
+        src: "{{ luna_home }}/.ssh/{{ item }}"
+        dest: "/home/aborgardt/.ssh/{{ item }}"
+        owner: aborgardt
+        group: aborgardt
+        mode: "{{ '0600' if item == 'luna_ed25519' else '0644' }}"
+        force: false
+      loop: [luna_ed25519, luna_ed25519.pub]
+
+    - name: Render aborgardt authorized_keys (same client keys)
+      ansible.builtin.template:
+        src: templates/authorized_keys.j2
+        dest: /home/aborgardt/.ssh/authorized_keys
+        owner: aborgardt
+        group: aborgardt
+        mode: "0600"
+
+    - name: Render aborgardt ssh config (Forgejo identity)
+      ansible.builtin.template:
+        src: templates/ssh_config_aborgardt.j2
+        dest: /home/aborgardt/.ssh/config
+        owner: aborgardt
+        group: aborgardt
+        mode: "0600"
+
+    - name: id_borgardt.me -> id_ed25519 for aborgardt too
+      ansible.builtin.file:
+        src: id_ed25519
+        dest: /home/aborgardt/.ssh/id_borgardt.me
+        state: link
+        owner: aborgardt
+        group: aborgardt
+        force: true
+
+    - name: Shell rc symlinked to /srv/luna (dotfiles moved 2026-12-11)
+      ansible.builtin.file:
+        src: "{{ luna_home }}/{{ item }}"
+        dest: "/home/aborgardt/{{ item }}"
+        state: link
+        owner: aborgardt
+        group: aborgardt
+        force: true
+      loop: [.bashrc, .profile]
+
+    - name: ~/.local symlinked to /srv/luna/.local (hermes env, node, npm)
+      ansible.builtin.file:
+        src: "{{ luna_home }}/.local"
+        dest: /home/aborgardt/.local
+        state: link
+        owner: aborgardt
+        group: aborgardt
+        force: true
+
+    # ---- shared workspaces ----
+
+    - name: Workspace trees exist, setgid + group-shared (luna owns, group rw)
+      ansible.builtin.file:
+        path: "{{ luna_home }}/{{ item }}"
+        state: directory
+        owner: luna
+        group: luna
+        mode: "2775"
+      loop: "{{ hermes_workspaces }}"
