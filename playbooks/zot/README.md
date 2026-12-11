@@ -1,57 +1,104 @@
 # zot
 
-Deploys [zot](https://zotregistry.dev) — a single-binary OCI container registry
-with a built-in web UI — on the homelab NAS (`172.25.0.111`), behind the
-existing homelab Traefik (`internal` network, `internal-https` entrypoint,
-Let's Encrypt) at `https://registry.home.borgardt.me`.
+Deploys the zot OCI container registry behind Traefik with htpasswd basic
+auth (multi-user) and per-repo access control. **Two deployments**, driven by
+per-host vars (inventory group `zot_group`):
 
-**No authentication**: the registry is open for pull and push to anyone on the
-LAN. The web UI at `https://registry.home.borgardt.me/` lists repositories and
-tags; the registry API lives under `/v2/`.
+| Host               | URL                           | Runtime                                  | Storage                        |
+|--------------------|-------------------------------|------------------------------------------|--------------------------------|
+| `homelab` (NAS)    | https://registry.home.borgardt.me | podman (`internal` network, `internal-https`) | `/media/2tb1/docker/stacks/zot` |
+| `hetzner-fsn1-4tb` | https://registry.borgardt.me       | docker (default network, `websecure`)          | `/root/dockerswarm/zot`        |
 
-## Usage from a LAN machine
+`registry.home.borgardt.me` resolves via the AdGuard wildcard to the NAS
+(172.25.0.111). `registry.borgardt.me` is the **public** name — needs a manual
+IONOS A record → `144.76.156.221` (Hetzner, same box as sso/git.borgardt.me);
+until then the Hetzner run's readiness checks cannot resolve it.
 
-```bash
-docker tag  myimage:tag registry.home.borgardt.me/myimage:tag
-docker push registry.home.borgardt.me/myimage:tag
-docker pull registry.home.borgardt.me/myimage:tag
+Both run the same image/users/policies but have **separate storage** (two
+registries). The NAS deploy takes over the stack dir of the earlier Kestra
+`stack-zot` flow (that flow is superseded).
+
+Auth: htpasswd basic auth (bcrypt) for registry **and** UI, multi-user.
+`accessControl` in config.json: every user in `ZOT_USERS` gets
+read/create/update on all repos; users in `ZOT_ADMIN_USERS` may also delete.
+Anonymous access is denied. Per-repo rules: extend the `repositories` map in
+`templates/config.json`.
+
+## Required vars (`inventories/host_vars/<host>.yml`)
+
+```yaml
+ZOT_IMAGE: ghcr.io/project-zot/zot:v2.1.24
+ZOT_DATA_PATH: <stack dir>
+ZOT_HOSTS:                      # traefik router hostnames
+  - registry.borgardt.me
+ZOT_LOGIN_HOST: registry.borgardt.me
+ZOT_USERS:            # list of {name, password}; add entries for more users
+  - name: aborgardt
+    password: <pw>
+ZOT_ADMIN_USERS: [aborgardt]
+# runtime conventions differ per host:
+ZOT_DOCKER_HOST: unix:///var/run/docker.sock   # podman.sock on the NAS
+ZOT_CLI: docker                                # podman on the NAS
+ZOT_TRAEFIK_ENTRYPOINT: websecure              # internal-https on the NAS
+ZOT_TRAEFIK_NETWORK: ""                        # internal on the NAS
+ZOT_TRAEFIK_TLS_OPTIONS: ""                    # default on the NAS
 ```
-
-No `docker login` needed — pulls and pushes work anonymously.
 
 ## Run
 
 ```bash
-./venv/bin/ansible-playbook -i inventories -l homelab \
-  playbooks/zot/setup.yml
+# one-time setup on a new control machine:
+python3 -m venv venv && ./venv/bin/pip install ansible bcrypt   # community.docker ships with ansible
+# the inventory's fuchsbau group expects ~/.ssh/id_borgardt.me; alias your key if missing:
+ln -s ~/.ssh/id_ed25519 ~/.ssh/id_borgardt.me
+
+# NAS (registry.home.borgardt.me) — from any fuchsbau machine:
+./venv/bin/ansible-playbook -i inventories/hosts.yml -l homelab \
+    playbooks/zot/setup.yml
+
+# Hetzner (registry.borgardt.me) — needs the IONOS A record first, and the
+# vault password (the hetzner host_vars are vaulted):
+ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
+    --ask-vault-pass playbooks/zot/setup.yml
 ```
 
-`become` (root) is required for the compose step: the fleet runs on **rootful
-podman** and `/run/podman/podman.sock` is `root:root`. `aborgardt` has
-`NOPASSWD:ALL` via `/etc/sudoers.d/aborgardt`, so no `--ask-become-pass` is
-needed. The playbook points the `docker compose` CLI at that socket
-(`docker_host:`), the same wiring as the `/usr/local/bin/podman-compose`
-wrapper on the host. Stack/data dirs are created as `aborgardt` (the stacks
-tree is user-owned); rendered files are `root:root`.
+## What it does
 
-Optional vars (defaults in `setup.yml`; override in
-`inventories/host_vars/homelab.yml` or via `-e`):
+1. Renders `config.json` (storage + htpasswd auth + accessControl), the
+   bcrypt `htpasswd` file and `compose.yml` into the stack dir.
+2. Brings the stack up (`community.docker.docker_compose_v2`, `pull: always`,
+   per-host `ZOT_DOCKER_HOST` socket, `remove_orphans`).
+3. Waits until `/v2/` answers 401 unauthenticated and 200 with credentials.
+4. Logs root `ZOT_CLI` in on the host (keeps `sudo push` workflows working).
 
-| var | default |
-| --- | --- |
-| `ZOT_HOST` | `registry.home.borgardt.me` |
-| `ZOT_DATA_PATH` | `/media/2tb1/docker/stacks/zot` |
-| `ZOT_IMAGE` | `ghcr.io/project-zot/zot:v2.1.24` |
+## DNS (manual — IONOS GUI, never automated)
 
-## Notes
+- `registry.borgardt.me` → A record `144.76.156.221` (Hetzner) — **missing
+  so far**; add it before the first Hetzner run.
+- `registry.home.borgardt.me` → already resolves via the AdGuard wildcard
+  (→ 172.25.0.111).
+- Let's Encrypt uses DNS-01 (IONOS API) on both traefiks — the certificate
+  does not need the A record; only clients need it to resolve the name.
 
-- Images are stored on the host under `/media/2tb1/docker/stacks/zot/data`
-  (bind mount), config in `/media/2tb1/docker/stacks/zot/config.json`.
-- Deleting tags does not free space immediately: zot garbage-collects on a
-  delay (`gcDelay`/`gcInterval` in `config.json`); the mgmt API (enabled with
-  the search extension) can trigger GC on demand.
-- Like the other stacks there is no boot-time autostart: after a host reboot,
-  re-run this playbook or `sudo podman-compose up -d` in the stack directory.
-- DNS: `registry.home.borgardt.me` → `172.25.0.111` already exists in IONOS;
-  the TLS certificate is issued by Traefik's Let's Encrypt DNS-01 challenge on
-  first request.
+## Push workflow
+
+zot is OCI-only (`docker push` → 415 MANIFEST_INVALID); push via podman.
+After `sudo podman login registry.home.borgardt.me` (the playbook does this
+on every run):
+
+```bash
+docker save <image:tag> | ssh aborgardt@172.25.0.111 \
+  'sudo podman load && sudo podman push <image:tag>'
+```
+
+Notes:
+
+- The htpasswd template re-hashes on every run (random bcrypt salt) — harmless.
+- Adding a user: add to `ZOT_USERS` (+ `ZOT_ADMIN_USERS` if admin) in that
+  host's host_vars, re-run.
+- Registry users currently: `aborgardt` (admin), `egutsche` (Eugen Gutsche),
+  `akniss` (Aleksej Kniss) — on both registries. (Melanie Fuchs-Borgardt is
+  opencloud-only, no registry account.)
+- Multi-user per-repo ACLs / groups / OIDC: zot supports them via
+  `accessControl` + LDAP/OpenID providers in config.json (see
+  `project-zot/zot` examples) — extend `templates/config.json` as needed.

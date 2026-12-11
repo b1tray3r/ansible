@@ -1,0 +1,33 @@
+# Rendered by playbooks/zot/setup.yml — do not edit on the host.
+name: zot
+{% if ZOT_TRAEFIK_NETWORK | default('') %}
+networks:
+  {{ ZOT_TRAEFIK_NETWORK }}:
+    external: true
+{% endif %}
+services:
+  zot:
+    image: "{{ ZOT_IMAGE }}"
+    container_name: zot
+    restart: unless-stopped
+    volumes:
+      - ./data:/var/lib/registry
+      - ./config.json:/etc/zot/config.json:ro
+      - ./htpasswd:/etc/zot/htpasswd:ro
+{% if ZOT_TRAEFIK_NETWORK | default('') %}
+    networks:
+      - {{ ZOT_TRAEFIK_NETWORK }}
+{% endif %}
+    labels:
+      traefik.enable: "true"
+{% if ZOT_TRAEFIK_NETWORK | default('') %}
+      traefik.docker.network: {{ ZOT_TRAEFIK_NETWORK }}
+{% endif %}
+      traefik.http.routers.zot.entrypoints: {{ ZOT_TRAEFIK_ENTRYPOINT }}
+      traefik.http.routers.zot.rule: "{{ zot_traefik_rule }}"
+      traefik.http.routers.zot.tls: "true"
+      traefik.http.routers.zot.tls.certresolver: letsencrypt
+{% if ZOT_TRAEFIK_TLS_OPTIONS | default('') %}
+      traefik.http.routers.zot.tls.options: {{ ZOT_TRAEFIK_TLS_OPTIONS }}
+{% endif %}
+      traefik.http.services.zot.loadbalancer.server.port: "5000"

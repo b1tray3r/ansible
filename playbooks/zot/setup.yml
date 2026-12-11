@@ -1,101 +1,106 @@
 ---
-# Deploy zot (OCI container registry) on the homelab NAS and expose it via the
-# existing homelab Traefik at https://registry.home.borgardt.me.
+# Deploy zot (OCI registry) behind Traefik with htpasswd basic auth (multi-user)
+# and per-repo access control.
 #
-# zot is a single-binary OCI registry with a built-in web UI (no DB, no extra
-# containers). No authentication: the registry is open for pull+push to anyone
-# on the LAN.
+# Two deployments are driven by per-host vars (group `zot_group`):
+#   homelab (NAS)    -> registry.home.borgardt.me   podman + internal-https
+#   hetzner-fsn1-4tb -> registry.borgardt.me        docker  + websecure
 #
-# Override vars (inventories/host_vars/homelab.yml or -e):
-#   ZOT_HOST        default registry.home.borgardt.me
-#   ZOT_DATA_PATH   default /media/2tb1/docker/stacks/zot
-#   ZOT_IMAGE       default ghcr.io/project-zot/zot:v2.1.24
+# Run one host at a time with -l:
+#   ./venv/bin/ansible-playbook -i inventories/hosts.yml -l homelab \
+#     playbooks/zot/setup.yml
+#   ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
+#     --ask-vault-pass playbooks/zot/setup.yml
+# (the Hetzner run needs the registry.borgardt.me DNS A record in place first —
+#  the readiness checks and the Let's Encrypt challenge resolve that hostname)
 #
-# The homelab fleet runs on ROOTFUL podman; /run/podman/podman.sock is
-# root:root, so the compose step needs become (root). aborgardt has
-# NOPASSWD:ALL via /etc/sudoers.d/aborgardt — no --ask-become-pass needed.
-# The compose CLI is pointed at podman's docker-compatible API, the same
-# wiring as the /usr/local/bin/podman-compose wrapper on the host.
-#
-# Run: ./venv/bin/ansible-playbook -i inventories -l homelab \
-#        playbooks/zot/setup.yml
+# Per-host vars (inventories/host_vars/<host>.yml):
+#   ZOT_IMAGE               e.g. ghcr.io/project-zot/zot:v2.1.24
+#   ZOT_USERS               list of {name, password} — basic-auth users (htpasswd/bcrypt)
+#   ZOT_ADMIN_USERS         list of user names that may also delete (adminPolicy)
+#   ZOT_DATA_PATH           stack dir
+#   ZOT_HOSTS               traefik router hostnames (rule = Host(a) || Host(b))
+#   ZOT_LOGIN_HOST          root CLI login target (keeps sudo push/pull working)
+#   ZOT_DOCKER_HOST         docker_compose_v2 socket (podman vs docker)
+#   ZOT_CLI                 podman | docker (root login task)
+#   ZOT_TRAEFIK_ENTRYPOINT  internal-https | websecure
+#   ZOT_TRAEFIK_NETWORK     traefik docker network — empty omits the network
+#   ZOT_TRAEFIK_TLS_OPTIONS tls options name — empty omits it
 
-- hosts: homelab_group
-  vars:
-    # Internal names differ from the override names on purpose: a play var
-    # referencing itself (ZOT_DATA_PATH: "{{ ZOT_DATA_PATH | default(...) }}")
-    # recurses infinitely when nothing overrides it.
-    zot_data_path: "{{ ZOT_DATA_PATH | default('/media/2tb1/docker/stacks/zot') }}"
-    zot_host: "{{ ZOT_HOST | default('registry.home.borgardt.me') }}"
-    zot_image: "{{ ZOT_IMAGE | default('ghcr.io/project-zot/zot:v2.1.24') }}"
-    zot_podman_socket: unix:///run/podman/podman.sock
+- hosts: zot_group
+  become: true
   tasks:
+    - name: Build Traefik host rule and user list
+      ansible.builtin.set_fact:
+        zot_traefik_rule: "{{ ZOT_HOSTS | map('regex_replace', '^(.*)$', 'Host(`\\1`)') | join(' || ') }}"
+        zot_user_names: "{{ ZOT_USERS | map(attribute='name') | list }}"
+
     - name: Ensure zot stack dir exists
       ansible.builtin.file:
-        path: "{{ zot_data_path }}"
+        path: "{{ ZOT_DATA_PATH }}"
         state: directory
-        mode: "0750"
-
-    - name: Ensure zot registry data dir exists
-      ansible.builtin.file:
-        path: "{{ zot_data_path }}/data"
-        state: directory
-        mode: "0750"
-
-    - name: Render zot config.json
-      become: true
-      ansible.builtin.template:
-        src: templates/config.json
-        dest: "{{ zot_data_path }}/config.json"
         owner: root
         group: root
-        mode: "0644"
+        mode: "0750"
+
+    - name: Render config.json (storage + htpasswd auth + access control)
+      ansible.builtin.template:
+        src: templates/config.json.j2
+        dest: "{{ ZOT_DATA_PATH }}/config.json"
+        owner: root
+        group: root
+        mode: "0640"
+
+    - name: Render htpasswd file (bcrypt; re-hashes every run — harmless)
+      ansible.builtin.template:
+        src: templates/htpasswd
+        dest: "{{ ZOT_DATA_PATH }}/htpasswd"
+        owner: root
+        group: root
+        mode: "0640"
 
     - name: Render compose.yml
-      become: true
       ansible.builtin.template:
-        src: templates/compose.yml
-        dest: "{{ zot_data_path }}/compose.yml"
+        src: templates/compose.yml.j2
+        dest: "{{ ZOT_DATA_PATH }}/compose.yml"
         owner: root
         group: root
-        mode: "0644"
-
-    - name: Check that the 'internal' network exists on rootful podman
-      become: true
-      ansible.builtin.command:
-        cmd: podman network inspect internal
-      register: zot_internal_net
-      changed_when: false
-      failed_when: false
-
-    - name: Fail early when the 'internal' network is missing
-      become: true
-      ansible.builtin.assert:
-        that: zot_internal_net.rc == 0
-        fail_msg: >-
-          podman network 'internal' not found on {{ inventory_hostname }}.
-          Traefik and every stack attach to it — create it first
-          (sudo podman network create internal), then re-run.
-        success_msg: podman network 'internal' present
+        mode: "0640"
 
     - name: Start / update zot stack
-      become: true
       community.docker.docker_compose_v2:
         project_name: zot
-        project_src: "{{ zot_data_path }}"
+        project_src: "{{ ZOT_DATA_PATH }}"
+        docker_host: "{{ ZOT_DOCKER_HOST }}"
         state: present
         pull: always
-        docker_host: "{{ zot_podman_socket }}"
+        remove_orphans: true
 
-    - name: Wait for the zot registry API to answer
+    - name: Wait until /v2/ demands auth (401 without credentials)
       ansible.builtin.uri:
-        url: "https://{{ zot_host }}/v2/"
-        status_code: 200
-      register: zot_ready
-      retries: 24
+        url: "https://{{ ZOT_LOGIN_HOST }}/v2/"
+        method: GET
+        status_code: 401
+      register: zot_unauth
+      retries: 12
       delay: 5
-      until: zot_ready.status == 200
-      delegate_to: localhost
-      become: false
-      changed_when: false
-      when: not ansible_check_mode
+      until: zot_unauth.status == 401
+
+    - name: Wait until authenticated catalog access works (200)
+      ansible.builtin.uri:
+        url: "https://{{ ZOT_LOGIN_HOST }}/v2/_catalog"
+        method: GET
+        url_username: "{{ ZOT_USERS[0].name }}"
+        url_password: "{{ ZOT_USERS[0].password }}"
+        force_basic_auth: true
+        status_code: 200
+      register: zot_auth
+      retries: 6
+      delay: 5
+      until: zot_auth.status == 200
+
+    - name: Log root {{ ZOT_CLI }} in to the registry (keeps sudo {{ ZOT_CLI }} push working)
+      ansible.builtin.command:
+        cmd: "{{ ZOT_CLI }} login -u {{ ZOT_USERS[0].name }} -p {{ ZOT_USERS[0].password }} {{ ZOT_LOGIN_HOST }}"
+      register: zot_login
+      changed_when: "'Login Succeeded' in zot_login.stdout"
