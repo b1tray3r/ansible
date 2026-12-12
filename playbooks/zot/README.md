@@ -1,22 +1,21 @@
 # zot
 
 Deploys the zot OCI container registry behind Traefik with htpasswd basic
-auth (multi-user) and per-repo access control. **Two deployments**, driven by
-per-host vars (inventory group `zot_group`):
+auth (multi-user) and per-repo access control, driven by per-host vars
+(inventory group `zot_group`):
 
 | Host               | URL                           | Runtime                                  | Storage                        |
 |--------------------|-------------------------------|------------------------------------------|--------------------------------|
-| `homelab` (NAS)    | https://registry.home.borgardt.me | podman (`internal` network, `internal-https`) | `/media/2tb1/docker/stacks/zot` |
 | `hetzner-fsn1-4tb` | https://registry.borgardt.me       | docker (default network, `websecure`)          | `/root/dockerswarm/zot`        |
 
-`registry.home.borgardt.me` resolves via the AdGuard wildcard to the NAS
-(172.25.0.111). `registry.borgardt.me` is the **public** name — needs a manual
-IONOS A record → `144.76.156.221` (Hetzner, same box as sso/git.borgardt.me);
-until then the Hetzner run's readiness checks cannot resolve it.
+The NAS registry (`homelab` → https://registry.home.borgardt.me) was removed
+2026-12-12 — its images were migrated to registry.borgardt.me. The playbook
+stays parameterized: re-add a host to `zot_group` with its own
+`host_vars/<host>.yml` to run it there again.
 
-Both run the same image/users/policies but have **separate storage** (two
-registries). The NAS deploy takes over the stack dir of the earlier Kestra
-`stack-zot` flow (that flow is superseded).
+`registry.borgardt.me` is the **public** name — needs a manual IONOS A record
+→ `144.76.156.221` (Hetzner, same box as sso/git.borgardt.me); until then the
+run's readiness checks cannot resolve it.
 
 Auth: htpasswd basic auth (bcrypt) for registry **and** UI, multi-user.
 `accessControl` in config.json: every user in `ZOT_USERS` gets
@@ -52,14 +51,12 @@ python3 -m venv venv && ./venv/bin/pip install ansible bcrypt   # community.dock
 # the inventory's fuchsbau group expects ~/.ssh/id_borgardt.me; alias your key if missing:
 ln -s ~/.ssh/id_ed25519 ~/.ssh/id_borgardt.me
 
-# NAS (registry.home.borgardt.me) — from any fuchsbau machine:
-./venv/bin/ansible-playbook -i inventories/hosts.yml -l homelab \
+# Hetzner (registry.borgardt.me) — needs the IONOS A record first and root
+# ssh access from the control machine (hetzner-fsn1-4tb = ansible_user root):
+./venv/bin/ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
     playbooks/zot/setup.yml
-
-# Hetzner (registry.borgardt.me) — needs the IONOS A record first, and the
-# vault password (the hetzner host_vars are vaulted):
-ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
-    --ask-vault-pass playbooks/zot/setup.yml
+# (--ask-vault-pass only if other vaulted host_vars get referenced; the
+# ZOT_* vars are plain and vault values decrypt lazily.)
 ```
 
 ## What it does
@@ -73,22 +70,21 @@ ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
 
 ## DNS (manual — IONOS GUI, never automated)
 
-- `registry.borgardt.me` → A record `144.76.156.221` (Hetzner) — **missing
-  so far**; add it before the first Hetzner run.
-- `registry.home.borgardt.me` → already resolves via the AdGuard wildcard
-  (→ 172.25.0.111).
-- Let's Encrypt uses DNS-01 (IONOS API) on both traefiks — the certificate
-  does not need the A record; only clients need it to resolve the name.
+- `registry.borgardt.me` → A record `144.76.156.221` (Hetzner). The record
+  exists but pointed at `217.160.0.18` (IONOS elastic-ssl, TLS error) until
+  2026-12-12 — repoint it before the first Hetzner run.
+- Let's Encrypt uses DNS-01 (IONOS API) — the certificate does not need the
+  A record; only clients need it to resolve the name.
 
 ## Push workflow
 
 zot is OCI-only (`docker push` → 415 MANIFEST_INVALID); push via podman.
-After `sudo podman login registry.home.borgardt.me` (the playbook does this
-on every run):
+After `podman login registry.borgardt.me` (the playbook does this on every
+run):
 
 ```bash
-docker save <image:tag> | ssh aborgardt@172.25.0.111 \
-  'sudo podman load && sudo podman push <image:tag>'
+podman tag <old>/<image>:<tag> registry.borgardt.me/<image>:<tag>
+podman push registry.borgardt.me/<image>:<tag>
 ```
 
 Notes:
