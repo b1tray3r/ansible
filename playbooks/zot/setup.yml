@@ -4,14 +4,14 @@
 #
 # Two deployments are driven by per-host vars (group `zot_group`):
 #   homelab (NAS)    -> registry.home.borgardt.me   podman + internal-https
-#   hetzner-fsn1-4tb -> registry.borgardt.me        docker  + websecure
+#   hetzner-fsn1-4tb -> oci.borgardt.me             docker  + websecure
 #
 # Run one host at a time with -l:
 #   ./venv/bin/ansible-playbook -i inventories/hosts.yml -l homelab \
 #     playbooks/zot/setup.yml
 #   ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
 #     --ask-vault-pass playbooks/zot/setup.yml
-# (the Hetzner run needs the registry.borgardt.me DNS A record in place first —
+# (the Hetzner run needs the oci.borgardt.me DNS A record in place first —
 #  the readiness checks and the Let's Encrypt challenge resolve that hostname)
 #
 # Per-host vars (inventories/host_vars/<host>.yml):

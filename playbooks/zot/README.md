@@ -6,16 +6,17 @@ auth (multi-user) and per-repo access control, driven by per-host vars
 
 | Host               | URL                           | Runtime                                  | Storage                        |
 |--------------------|-------------------------------|------------------------------------------|--------------------------------|
-| `hetzner-fsn1-4tb` | https://registry.borgardt.me       | docker (default network, `websecure`)          | `/root/dockerswarm/zot`        |
+| `hetzner-fsn1-4tb` | https://oci.borgardt.me              | docker (`proxy` network, `websecure`)          | `/root/dockerswarm/zot`        |
 
 The NAS registry (`homelab` → https://registry.home.borgardt.me) was removed
 2026-12-12 — its images were migrated to registry.borgardt.me. The playbook
 stays parameterized: re-add a host to `zot_group` with its own
 `host_vars/<host>.yml` to run it there again.
 
-`registry.borgardt.me` is the **public** name — needs a manual IONOS A record
-→ `144.76.156.221` (Hetzner, same box as sso/git.borgardt.me); until then the
-run's readiness checks cannot resolve it.
+`oci.borgardt.me` is the **public** name (renamed 2026-12-13 from
+`registry.borgardt.me`) — needs a manual IONOS A record → `144.76.156.221`
+(Hetzner, same box as sso/git.borgardt.me); until it propagates, the run's
+readiness checks cannot resolve it.
 
 Auth: htpasswd basic auth (bcrypt) for registry **and** UI, multi-user.
 `accessControl` in config.json: every user in `ZOT_USERS` gets
