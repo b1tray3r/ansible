@@ -1,0 +1,62 @@
+===== security assessment: hermes — 2026-12-13 01:10 UTC =====
+-- sshd --
+maxauthtries 6
+permitrootlogin no
+pubkeyauthentication yes
+passwordauthentication no
+x11forwarding yes
+permitemptypasswords no
+WARN: X11 forwarding on
+WARN: MaxAuthTries >= 6
+-- access audit (right hand access: ssh key / sudo / password per login account) --
+aborgardt      uid=1000    shell=/bin/bash                ssh-keys=7   sudo=yes  password=P
+melly          uid=1001    shell=/bin/bash                ssh-keys=0   sudo=no   password=P
+  WARN: melly has no ssh key (password-only login)
+git            uid=112     shell=/bin/bash                ssh-keys=1   sudo=no   password=L
+luna           uid=901     shell=/bin/bash                ssh-keys=6   sudo=no   password=L
+root           uid=0       shell=/bin/bash                ssh-keys=6   sudo=root password=L
+-- firewall --
+Status: inactive
+WARN: ufw inactive
+nft ruleset lines: 123
+-- updates --
+upgradable packages: 22
+INFO: 22 updates pending (run: apt list --upgradable)
+-- listening ports --
+0.0.0.0:111
+0.0.0.0:139
+0.0.0.0:2049
+0.0.0.0:22
+0.0.0.0:34499
+0.0.0.0:42745
+0.0.0.0:445
+0.0.0.0:54551
+0.0.0.0:56983
+0.0.0.0:59537
+0.0.0.0:8083
+0.0.0.0:8888
+0.0.0.0:9119
+0.0.0.0:9999
+[::]:111
+127.0.0.1:13306
+127.0.0.1:44947
+127.0.0.1:5432
+127.0.0.53%lo:53
+127.0.0.54:53
+[::]:139
+[::]:2049
+[::]:22
+[::]:43521
+[::]:445
+[::]:44855
+[::]:45143
+[::]:57333
+[::]:57723
+*:8080
+*:8081
+*:8181
+WARN: listening on all interfaces
+-- hardening services --
+fail2ban: inactive/absent
+unattended-upgrades: active
+WARN: fail2ban not active

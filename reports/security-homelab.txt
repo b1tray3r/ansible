@@ -1,0 +1,77 @@
+===== security assessment: homelab — 2026-12-13 01:10 UTC =====
+-- sshd --
+maxauthtries 6
+permitrootlogin without-password
+pubkeyauthentication yes
+passwordauthentication no
+x11forwarding yes
+permitemptypasswords no
+WARN: X11 forwarding on
+WARN: MaxAuthTries >= 6
+-- access audit (right hand access: ssh key / sudo / password per login account) --
+aborgardt      uid=1000    shell=/bin/bash                ssh-keys=6   sudo=yes  password=P
+arm            uid=1001    shell=/bin/sh                  ssh-keys=0   sudo=no   password=P
+  WARN: arm has no ssh key (password-only login)
+melly          uid=1002    shell=/bin/bash                ssh-keys=0   sudo=no   password=P
+  WARN: melly has no ssh key (password-only login)
+git            uid=1003    shell=/bin/bash                ssh-keys=0   sudo=no   password=L
+luna           uid=901     shell=/bin/bash                ssh-keys=1   sudo=no   password=L
+kestra         uid=1004    shell=/bin/bash                ssh-keys=1   sudo=no   password=L
+root           uid=0       shell=/bin/bash                ssh-keys=0   sudo=root password=P
+  WARN: root has no ssh key
+-- firewall --
+Status: inactive
+WARN: ufw inactive
+nft ruleset lines: 156
+-- updates --
+upgradable packages: 790
+INFO: 790 updates pending (run: apt list --upgradable)
+-- listening ports --
+0.0.0.0:111
+0.0.0.0:139
+0.0.0.0:2049
+0.0.0.0:22
+0.0.0.0:33097
+0.0.0.0:38493
+0.0.0.0:38989
+0.0.0.0:445
+0.0.0.0:58761
+0.0.0.0:60311
+[::]:111
+[::1]:25
+127.0.0.1:25
+127.0.0.1:631
+[::1]:3350
+[::]:139
+[::1]:631
+172.25.0.111:53
+*:19132
+[::]:2049
+[::]:22
+*:3000
+*:3100
+*:3389
+[::]:35121
+[::]:37227
+[::]:39437
+*:443
+*:4443
+[::]:445
+[::]:44877
+[::]:58917
+*:6379
+*:80
+*:8000
+*:8080
+*:8081
+*:8101
+*:8388
+*:8888
+*:9090
+*:9100
+*:9200
+WARN: listening on all interfaces
+-- hardening services --
+fail2ban: inactive/absent
+unattended-upgrades: inactive/absent
+WARN: fail2ban not active
