@@ -11,6 +11,8 @@
     "address": "0.0.0.0",
     "port": "5000",
     "realm": "zot",
+    "readTimeout": "{{ ZOT_HTTP_TIMEOUT | default('0s') }}",
+    "writeTimeout": "{{ ZOT_HTTP_TIMEOUT | default('0s') }}",
     "auth": {
       "htpasswd": {
         "path": "/etc/zot/htpasswd"

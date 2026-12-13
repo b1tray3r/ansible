@@ -50,6 +50,7 @@
         owner: root
         group: root
         mode: "0640"
+      notify: Restart zot (config.json changed — read at startup)
 
     - name: Render htpasswd file (bcrypt; re-hashes every run — harmless)
       ansible.builtin.template:
@@ -75,6 +76,9 @@
         state: present
         pull: always
         remove_orphans: true
+
+    - name: Flush handlers (restart zot before the readiness checks)
+      ansible.builtin.meta: flush_handlers
 
     - name: Wait until /v2/ demands auth (401 without credentials)
       ansible.builtin.uri:
@@ -104,3 +108,10 @@
         cmd: "{{ ZOT_CLI }} login -u {{ ZOT_USERS[0].name }} -p {{ ZOT_USERS[0].password }} {{ ZOT_LOGIN_HOST }}"
       register: zot_login
       changed_when: "'Login Succeeded' in zot_login.stdout"
+
+  handlers:
+    # zot reads config.json only at startup; a config-only change leaves the
+    # old process (and its old timeouts) running otherwise
+    - name: Restart zot (config.json changed — read at startup)
+      ansible.builtin.command: "{{ ZOT_CLI }} restart zot"
+      changed_when: true
