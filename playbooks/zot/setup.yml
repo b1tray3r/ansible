@@ -16,7 +16,8 @@
 #
 # Per-host vars (inventories/host_vars/<host>.yml):
 #   ZOT_IMAGE               e.g. ghcr.io/project-zot/zot:v2.1.24
-#   ZOT_USERS               list of {name, password} — basic-auth users (htpasswd/bcrypt)
+#   ZOT_USERS               list of {name, password[, actions]} — basic-auth users (htpasswd/bcrypt);
+#                           actions defaults to read/create/update — set [read] for a readonly user
 #   ZOT_ADMIN_USERS         list of user names that may also delete (adminPolicy)
 #   ZOT_DATA_PATH           stack dir
 #   ZOT_HOSTS               traefik router hostnames (rule = Host(a) || Host(b))
@@ -30,10 +31,12 @@
 - hosts: zot_group
   become: true
   tasks:
-    - name: Build Traefik host rule and user list
+    - name: Build Traefik host rule and per-user access policies
       ansible.builtin.set_fact:
         zot_traefik_rule: "{{ ZOT_HOSTS | map('regex_replace', '^(.*)$', 'Host(`\\1`)') | join(' || ') }}"
         zot_user_names: "{{ ZOT_USERS | map(attribute='name') | list }}"
+        # default actions for users without an explicit `actions` key
+        zot_default_actions: ["read", "create", "update"]
 
     - name: Ensure zot stack dir exists
       ansible.builtin.file:

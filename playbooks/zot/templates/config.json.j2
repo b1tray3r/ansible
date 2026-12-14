@@ -23,10 +23,12 @@
       "repositories": {
         "**": {
           "policies": [
+{% for user in ZOT_USERS %}
             {
-              "users": {{ zot_user_names | to_json }},
-              "actions": ["read", "create", "update"]
-            }
+              "users": ["{{ user.name }}"],
+              "actions": {{ user.actions | default(zot_default_actions) | to_json }}
+            }{{ "," if not loop.last }}
+{% endfor %}
           ],
           "defaultPolicy": []
         }

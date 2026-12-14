@@ -19,10 +19,11 @@ stays parameterized: re-add a host to `zot_group` with its own
 readiness checks cannot resolve it.
 
 Auth: htpasswd basic auth (bcrypt) for registry **and** UI, multi-user.
-`accessControl` in config.json: every user in `ZOT_USERS` gets
-read/create/update on all repos; users in `ZOT_ADMIN_USERS` may also delete.
-Anonymous access is denied. Per-repo rules: extend the `repositories` map in
-`templates/config.json`.
+`accessControl` in config.json: every user in `ZOT_USERS` gets the actions
+from their `actions` key — default read/create/update on all repos; set
+`actions: [read]` for a readonly (pull-only) user. Users in
+`ZOT_ADMIN_USERS` may also delete. Anonymous access is denied. Per-repo
+rules: extend the `repositories` map in `templates/config.json`.
 
 ## Required vars (`inventories/host_vars/<host>.yml`)
 
@@ -91,11 +92,11 @@ podman push registry.borgardt.me/<image>:<tag>
 Notes:
 
 - The htpasswd template re-hashes on every run (random bcrypt salt) — harmless.
-- Adding a user: add to `ZOT_USERS` (+ `ZOT_ADMIN_USERS` if admin) in that
-  host's host_vars, re-run.
-- Registry users currently: `aborgardt` (admin), `egutsche` (Eugen Gutsche),
-  `akniss` (Aleksej Kniss) — on both registries. (Melanie Fuchs-Borgardt is
-  opencloud-only, no registry account.)
+- Adding a user: add to `ZOT_USERS` (+ `ZOT_ADMIN_USERS` if admin, +
+  `actions: [read]` for readonly) in that host's host_vars, re-run.
+- Registry users currently: `aborgardt` (admin), `egutsche` (Eugen Gutsche,
+  readonly), `akniss` (Aleksej Kniss, readonly) on oci.borgardt.me.
+  (Melanie Fuchs-Borgardt is opencloud-only, no registry account.)
 - Multi-user per-repo ACLs / groups / OIDC: zot supports them via
   `accessControl` + LDAP/OpenID providers in config.json (see
   `project-zot/zot` examples) — extend `templates/config.json` as needed.
