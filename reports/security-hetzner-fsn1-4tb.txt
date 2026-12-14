@@ -1,0 +1,56 @@
+===== security assessment: hetzner-fsn1-4tb — 2026-12-14 05:58 UTC =====
+-- sshd --
+maxauthtries 6
+permitrootlogin without-password
+pubkeyauthentication yes
+passwordauthentication no
+x11forwarding yes
+permitemptypasswords no
+WARN: X11 forwarding on
+WARN: MaxAuthTries >= 6
+-- access audit (right hand access: ssh key / sudo / password per login account) --
+git            uid=1000    shell=/bin/bash                ssh-keys=0   sudo=no   password=L
+luna           uid=1001    shell=/bin/bash                ssh-keys=1   sudo=no   password=L
+root           uid=0       shell=/bin/bash                ssh-keys=2   sudo=root password=L
+-- firewall --
+Status: active
+
+nft ruleset lines: 581
+-- updates --
+upgradable packages: 2
+INFO: 2 updates pending (run: apt list --upgradable)
+-- listening ports --
+0.0.0.0:22
+0.0.0.0:443
+0.0.0.0:80
+127.0.0.1:9200
+127.0.0.1:9900
+127.0.0.53%lo:53
+127.0.0.54:53
+[::]:22
+[::]:443
+[::]:80
+WARN: listening on all interfaces
+-- hardening services --
+fail2ban: active
+unattended-upgrades: active
+
+=== intrusion check (2026-12-14, manual — agent) ===
+- Accepted logins (auth.log 12-13..12-14): git 136x, root 77x, luna 7x — ALL from
+  88.74.64.188 (alex) only; no unknown source IPs.
+- Brute force: 555 "Invalid user" attempts (peter/user/mysql/turtle/demo1/ubuntu…),
+  zero "Failed password" (key-only); fail2ban sshd jail active: 38 banned total.
+- Access: root keys = alex@borgardt.me + luna@homelab-200 (both known ED25519);
+  luna home /srv/luna with 1 key (luna@home, 2026-12-11 migration); git = forgejo
+  passthrough (Match User git -> gitea AuthorizedKeysCommand), password locked.
+- Password states (current): git L, luna L, root L — key-only everywhere.
+- ufw active, default deny incoming; allows 22/80/443 + swarm ports 2377/7946/4789
+  (docker published ports bypass ufw anyway — harmless).
+- Cron root: sync-forgejo-keys + nextcloud cron.php (*/5) — expected. /etc/cron.d:
+  e2scrub_all, sysstat (stock).
+- Exited containers: zomboid (exit 0, stopped at boot), paperless-rclone-1 (exit 2,
+  one-shot, 7 months) — nothing unexpected running.
+- Hardening applied same day: X11Forwarding no + MaxAuthTries 4 (global section of
+  sshd_config.d/forgejo.conf, sshd reloaded, sshd -T verified); apt upgrade
+  landscape-common + tmux (2 pending updates).
+- Verdict: no intrusion — every login, key and account is accounted for.
