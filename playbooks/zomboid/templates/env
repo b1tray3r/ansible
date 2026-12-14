@@ -1,0 +1,3 @@
+{% for key, value in ZOMBOID_ENV.items() -%}
+{{ key }}={{ value }}
+{% endfor -%}

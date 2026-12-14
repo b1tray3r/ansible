@@ -1,0 +1,13 @@
+services:
+  zomboid:
+    image: {{ ZOMBOID_IMAGE }}
+    container_name: zomboid
+    restart: unless-stopped
+    stop_grace_period: 120s
+    env_file: .env
+    ports:
+      - "{{ ZOMBOID_PORT }}:{{ ZOMBOID_PORT }}/udp"
+      - "{{ ZOMBOID_UDPPORT }}:{{ ZOMBOID_UDPPORT }}/udp"
+    volumes:
+      - ./data:/home/steam/Zomboid
+      - ./workshop-mods:/home/steam/pz-dedicated/steamapps/workshop

@@ -1,0 +1,99 @@
+---
+# Deploy the Project Zomboid dedicated server stack (danixu86 image) on
+# hetzner-fsn1-4tb. Fully code-managed: compose.yml + .env are rendered from
+# per-host vars; the stack dir keeps the (large) game data + workshop mods.
+#
+# Run with:
+#   ./venv/bin/ansible-playbook -i inventories/hosts.yml -l hetzner-fsn1-4tb \
+#     playbooks/zomboid/setup.yml
+#
+# Per-host vars (inventories/host_vars/<host>.yml — inventories is a submodule):
+#   ZOMBOID_IMAGE        container image (pulled on every run)
+#   ZOMBOID_DIR          stack dir (compose.yml + .env + data/ + workshop-mods/)
+#   ZOMBOID_PORT         game port (udp)
+#   ZOMBOID_UDPPORT      second game port (udp)
+#   ZOMBOID_ENV          dict rendered verbatim into .env — KEY ORDER MATTERS
+#                        (rendered file must stay byte-identical to the
+#                        pre-playbook .env, otherwise the diff shows drift)
+
+- hosts: zomboid_group
+  become: true
+  tasks:
+    - name: Ensure zomboid stack dir exists
+      ansible.builtin.file:
+        path: "{{ ZOMBOID_DIR }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Ensure zomboid data dirs (game data + workshop downloads)
+      ansible.builtin.file:
+        path: "{{ ZOMBOID_DIR }}/{{ item }}"
+        state: directory
+        owner: git
+        group: git
+        mode: "0755"
+      loop:
+        - data
+        - workshop-mods
+
+    - name: Render .env (server config, mods, passwords — read at container start)
+      ansible.builtin.template:
+        src: templates/env
+        dest: "{{ ZOMBOID_DIR }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Recreate zomboid (.env changed — read at container start)
+
+    - name: Render compose.yml
+      ansible.builtin.template:
+        src: templates/compose.yml.j2
+        dest: "{{ ZOMBOID_DIR }}/compose.yml"
+        owner: root
+        group: root
+        mode: "0640"
+
+    - name: Start / update zomboid stack
+      community.docker.docker_compose_v2:
+        project_name: zomboid
+        project_src: "{{ ZOMBOID_DIR }}"
+        docker_host: unix:///var/run/docker.sock
+        state: present
+        pull: always
+        remove_orphans: true
+
+    - name: Wait until the zomboid container is running
+      community.docker.docker_container_info:
+        name: zomboid
+        docker_host: unix:///var/run/docker.sock
+      register: zomboid_info
+      retries: 12
+      delay: 5
+      until: zomboid_info.container.State.Running | default(false)
+      changed_when: false
+
+    - name: Wait until the health check reports healthy (game boot + workshop sync can take minutes)
+      community.docker.docker_container_info:
+        name: zomboid
+        docker_host: unix:///var/run/docker.sock
+      register: zomboid_health
+      retries: 60
+      delay: 10
+      until: zomboid_health.container.State.Health.Status | default("n/a") == "healthy"
+      failed_when: false
+      changed_when: false
+
+    - name: Report zomboid health
+      ansible.builtin.debug:
+        msg: "zomboid health: {{ zomboid_health.container.State.Health.Status | default('n/a') }}"
+
+  handlers:
+    - name: Recreate zomboid (.env changed — read at container start)
+      community.docker.docker_compose_v2:
+        project_name: zomboid
+        project_src: "{{ ZOMBOID_DIR }}"
+        docker_host: unix:///var/run/docker.sock
+        state: present
+        recreated: always
