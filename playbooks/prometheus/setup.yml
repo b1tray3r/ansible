@@ -1,0 +1,58 @@
+---
+# prometheus — Prometheus + Grafana + Loki metrics stack.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/prometheus/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: prometheus stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    prometheus_dir: "{{ HOMELAB_STACKS_ROOT }}/prometheus"
+    prometheus_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    prometheus_pull: always
+    prometheus_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ prometheus_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ prometheus_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose prometheus
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ prometheus_dir }}"
+        docker_host: "{{ prometheus_docker_host }}"
+        state: present
+        pull: "{{ prometheus_pull }}"
+        recreate: "{{ prometheus_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose prometheus
+      ansible.builtin.command:
+        cmd: docker compose -f {{ prometheus_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ prometheus_dir }}"
+      environment:
+        DOCKER_HOST: "{{ prometheus_docker_host }}"

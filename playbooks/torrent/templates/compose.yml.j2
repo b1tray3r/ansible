@@ -1,0 +1,86 @@
+services:
+  tinymediamanager:
+    image: {{ TORRENT_TINYMEDIAMANAGER_IMAGE }}
+    container_name: tinymediamanager
+    volumes:
+      - /media/2tb1/docker/stacks/torrent/data/tmm/:/data
+      - /media/8tb2/movies:/media/movies
+      - /media/8tb1/series:/media/tv_shows
+    restart: unless-stopped
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.tmm.entrypoints=internal-https
+      - traefik.http.routers.tmm.rule=Host(`tmm.home.borgardt.me`)
+      - traefik.http.routers.tmm.tls=true
+      - traefik.http.routers.tmm.tls.certresolver=letsencrypt
+      - traefik.http.routers.tmm.tls.options=default
+      - traefik.http.services.tmm.loadbalancer.server.port=4000
+  vpn:
+    image: {{ TORRENT_VPN_IMAGE }}
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - 8888:8888/tcp # HTTP proxy
+      - 8388:8388/tcp # Shadowsocks
+      - 8388:8388/udp # Shadowsocks
+    volumes:
+      - /media/2tb1/docker/stacks/gluetun/data:/gluetun
+    environment:
+      - VPN_SERVICE_PROVIDER=nordvpn
+      - VPN_TYPE=openvpn
+      - OPENVPN_USER=${OPENVPN_USER}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      - SERVER_COUNTRIES=Switzerland
+      - TZ=Europe/Berlin
+      - UPDATER_PERIOD=24h
+      - DNS_UPSTREAM_PLAIN_ADDRESSES=1.1.1.1:53
+    networks:
+      - vpnnet
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.ff.entrypoints=internal-https
+      - traefik.http.routers.ff.rule=Host(`ff.home.borgardt.me`)
+      - traefik.http.routers.ff.tls=true
+      - traefik.http.routers.ff.tls.certresolver=letsencrypt
+      - traefik.http.routers.ff.tls.options=default
+      - traefik.http.services.ff.loadbalancer.server.port=3000
+  firefox:
+    image: {{ TORRENT_FIREFOX_IMAGE }}
+    container_name: firefox
+    security_opt:
+      - seccomp:unconfined #optional
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+    network_mode: service:vpn
+    shm_size: 1gb
+    restart: unless-stopped
+    depends_on:
+      - vpn
+      - torrent
+  torrent:
+    restart: unless-stopped
+    image: {{ TORRENT_IMAGE }}
+    network_mode: service:vpn
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - WEBUI_PORT=8080
+      - TORRENTING_PORT=56565
+    volumes:
+      - /media/2tb1/docker/stacks/torrent/data/config:/config
+      - /media/2tb1/docker/stacks/torrent/data/downloads:/downloads
+networks:
+  vpnnet:
+    external: false
+  internal:
+    external: true

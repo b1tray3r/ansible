@@ -1,0 +1,43 @@
+services:
+  prism-db:
+    image: {{ PRISM_PRISM_DB_IMAGE }}
+    container_name: prism-db
+    command: mariadbd --innodb-buffer-pool-size=512M
+      --transaction-isolation=READ-COMMITTED --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci --max-connections=512
+      --innodb-rollback-on-timeout=OFF --innodb-lock-wait-timeout=120
+    restart: always
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /media/2tb1/docker/stacks/prism/data/db:/var/lib/mysql
+    env_file:
+      - .env
+    networks:
+      - prism
+  prism-app:
+    image: {{ PRISM_PRISM_APP_IMAGE }}
+    container_name: prism-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - /media/2tb1/docker/stacks/prism/data/app:/photoprism/storage
+      - /media/2tb1/docker/stacks/prism/data/originals/:/photoprism/originals
+      - /media/2tb1/docker/stacks/prism/data/import/:/photoprism/import
+    networks:
+      - prism
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.prism.entrypoints=internal-https
+      - traefik.http.routers.prism.rule=Host(`images.home.borgardt.me`)
+      - traefik.http.routers.prism.tls=true
+      - traefik.http.routers.prism.tls.certresolver=letsencrypt
+      - traefik.http.routers.prism.tls.options=default
+      - traefik.http.services.prism.loadbalancer.server.port=2342
+networks:
+  prism:
+    external: false
+  internal:
+    external: true

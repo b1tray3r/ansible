@@ -1,0 +1,58 @@
+---
+# it-tools — IT Tools developer utilities.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/it-tools/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: it-tools stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    it_tools_dir: "{{ HOMELAB_STACKS_ROOT }}/it-tools"
+    it_tools_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    it_tools_pull: always
+    it_tools_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ it_tools_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ it_tools_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose it-tools
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ it_tools_dir }}"
+        docker_host: "{{ it_tools_docker_host }}"
+        state: present
+        pull: "{{ it_tools_pull }}"
+        recreate: "{{ it_tools_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose it-tools
+      ansible.builtin.command:
+        cmd: docker compose -f {{ it_tools_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ it_tools_dir }}"
+      environment:
+        DOCKER_HOST: "{{ it_tools_docker_host }}"

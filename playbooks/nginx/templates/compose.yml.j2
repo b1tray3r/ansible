@@ -1,0 +1,17 @@
+services:
+  nginx:
+    image: {{ NGINX_IMAGE }}
+    restart: unless-stopped
+    labels:
+      - traefik.docker.network=external
+      - traefik.enable=true
+      - traefik.http.routers.nginx.entrypoints=external-https
+      - traefik.http.routers.nginx.rule=Host(`home.borgardt.me`)
+      - traefik.http.routers.nginx.tls=true
+      - traefik.http.routers.nginx.tls.certresolver=letsencrypt
+      - traefik.http.routers.nginx.tls.options=default
+    networks:
+      - external
+networks:
+  external:
+    external: true

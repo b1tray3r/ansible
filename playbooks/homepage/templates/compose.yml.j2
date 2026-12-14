@@ -1,0 +1,56 @@
+services:
+  homepage:
+    image: ghcr.io/gethomepage/homepage:${HOMEPAGE_IMAGE_TAG-latest}
+    container_name: homepage
+    restart: unless-stopped
+    # The podman socket is root:root 0660, so PUID 1000 got EACCES on
+    # /var/run/docker.sock and every docker widget failed. gid 0 via group_add
+    # restores it (note: grants this container the podman API = host control).
+    group_add:
+      - "0"
+    # Homepage's `ping:` healthcheck is ICMP (npm `ping` -> /bin/ping), not HTTP.
+    # Podman's docker-compatible API drops CAP_NET_RAW from the default set, and
+    # net.ipv4.ping_group_range is "0 0" while the app runs as PUID 1000, so every
+    # probe failed and every dot rendered red. Needs NET_RAW (or the sysctl).
+    cap_add:
+      - NET_RAW
+    environment:
+      PUID: 1000
+      PGID: 1000
+      HOMEPAGE_ALLOWED_HOSTS: "*"
+      # Vacuula (https://172.25.0.110/web) is TrueNAS's self-signed cert, so the
+      # widget ping dies with "fetch failed" (no status => `status:` can't help)
+      # and the dot stays red. Only way to trust a self-signed cert per-service
+      # in homepage is to disable node's TLS verification.
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+      HOMEPAGE_VAR_ADGUARD_USER: ${ADGUARD_USER}
+      HOMEPAGE_VAR_ADGUARD_PASS: ${ADGUARD_PASS}
+      HOMEPAGE_VAR_DOCKHAND_USER: ${DOCKHAND_USER}
+      HOMEPAGE_VAR_DOCKHAND_PASS: ${DOCKHAND_PASS}
+      HOMEPAGE_VAR_PAPERLESS_KEY: ${HOMEPAGE_VAR_PAPERLESS_KEY}
+      HOMEPAGE_VAR_PRISM_USER: ${HOMEPAGE_VAR_PRISM_USER}
+      HOMEPAGE_VAR_PRISM_PASS: ${HOMEPAGE_VAR_PRISM_PASS}
+      HOMEPAGE_VAR_GITEA_KEY: ${HOMEPAGE_VAR_GITEA_KEY}
+    volumes:
+      # Bind mount on purpose: podman's docker-compatible API ignores compose
+      # `driver_opts` (type: none/o: bind/device: ...), so the old named volume
+      # became a detached copy at .../containers/storage/volumes/homepage_homepage_data/_data
+      # and edits to ./data/services.yaml silently did nothing.
+      - ${HOMEPAGE_DATA_DIR-./data}:/app/config
+      # podman's docker-compatible socket; the old docker.sock is stale post-migration.
+      # Luna's ROOTLESS podman socket (her uid 901) -- the whole fleet runs under it.
+      - /run/user/901/podman/podman.sock:/var/run/docker.sock:ro
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.sp.entrypoints=internal-https
+      - traefik.http.routers.sp.rule=Host(`${HOMEPAGE_TRAEFIK_HOST-homepage.local}`)
+      - traefik.http.routers.sp.tls=true
+      - traefik.http.routers.sp.tls.certresolver=letsencrypt
+      - traefik.http.routers.sp.tls.options=default
+      - traefik.http.services.sp.loadbalancer.server.port=3000
+networks:
+  internal:
+    external: true

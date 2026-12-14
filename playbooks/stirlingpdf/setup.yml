@@ -1,0 +1,58 @@
+---
+# stirlingpdf — Stirling PDF tools.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/stirlingpdf/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: stirlingpdf stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    stirlingpdf_dir: "{{ HOMELAB_STACKS_ROOT }}/stirlingpdf"
+    stirlingpdf_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    stirlingpdf_pull: always
+    stirlingpdf_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ stirlingpdf_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ stirlingpdf_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose stirlingpdf
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ stirlingpdf_dir }}"
+        docker_host: "{{ stirlingpdf_docker_host }}"
+        state: present
+        pull: "{{ stirlingpdf_pull }}"
+        recreate: "{{ stirlingpdf_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose stirlingpdf
+      ansible.builtin.command:
+        cmd: docker compose -f {{ stirlingpdf_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ stirlingpdf_dir }}"
+      environment:
+        DOCKER_HOST: "{{ stirlingpdf_docker_host }}"

@@ -1,0 +1,33 @@
+# Cardboard — markdown card board with git-backed history + MCP API.
+# https://git.borgardt.me/aborgardt/cardboard (branch: implement)
+# Token in ./.env on the host (never copied by the playbook): CARDBOARD_TOKEN=***
+services:
+  cardboard:
+    image: {{ CARDBOARD_IMAGE }}
+    container_name: cardboard
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      # Board data. Container user cardboard (uid 10001) maps to host uid
+      # 437680 (luna subuid 427680 + 10001 - 1). NOTE: :U does NOT apply
+      # through the docker-compose/podman-socket path — after (re)creating
+      # the dir: sudo chown -R 437680:437680 .../data/board
+      - /media/2tb1/docker/stacks/cardboard/data/board:/board:U
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.cardboard.entrypoints=internal-https
+      - traefik.http.routers.cardboard.rule=Host(`cardboard.home.borgardt.me`)
+      - traefik.http.routers.cardboard.tls=true
+      - traefik.http.routers.cardboard.tls.certresolver=letsencrypt
+      - traefik.http.routers.cardboard.tls.options=default
+      - traefik.http.services.cardboard.loadbalancer.server.port=8080
+    networks:
+      - cardboard
+      - internal
+
+networks:
+  cardboard:
+  internal:
+    external: true

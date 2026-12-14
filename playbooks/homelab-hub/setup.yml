@@ -1,0 +1,58 @@
+---
+# homelab-hub — Homelab Hub dashboard.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/homelab-hub/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: homelab-hub stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    homelab_hub_dir: "{{ HOMELAB_STACKS_ROOT }}/homelab-hub"
+    homelab_hub_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    homelab_hub_pull: always
+    homelab_hub_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ homelab_hub_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ homelab_hub_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose homelab-hub
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_hub_dir }}"
+        docker_host: "{{ homelab_hub_docker_host }}"
+        state: present
+        pull: "{{ homelab_hub_pull }}"
+        recreate: "{{ homelab_hub_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose homelab-hub
+      ansible.builtin.command:
+        cmd: docker compose -f {{ homelab_hub_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ homelab_hub_dir }}"
+      environment:
+        DOCKER_HOST: "{{ homelab_hub_docker_host }}"

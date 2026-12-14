@@ -1,0 +1,58 @@
+volumes:
+  data:
+  db-data:
+
+networks:
+  internal:
+    external: true
+  default:
+
+services:
+  planka:
+    image: {{ PLANKA_IMAGE }}
+    container_name: planka
+    restart: unless-stopped
+    volumes:
+      - data:/app/data
+    environment:
+      - BASE_URL=https://planka.home.borgardt.me
+      - DATABASE_URL=postgresql://postgres@postgres/planka
+      - SECRET_KEY=${SECRET_KEY}
+      - TRUST_PROXY=true
+      - DEFAULT_ADMIN_EMAIL=alexander.borgardt@gmail.com
+      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD}
+      - DEFAULT_ADMIN_NAME=Alexander Borgardt
+      - DEFAULT_ADMIN_USERNAME=aborgardt
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+      - default
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=internal"
+      - "traefik.http.routers.planka.entrypoints=internal-https"
+      - "traefik.http.routers.planka.rule=Host(`planka.home.borgardt.me`)"
+      - "traefik.http.routers.planka.tls=true"
+      - "traefik.http.routers.planka.tls.certresolver=letsencrypt"
+      - "traefik.http.services.planka.loadbalancer.server.port=1337"
+
+  # ponytail: trust auth is upstream's default; postgres only sits on the
+  # stack-private default network, never on internal.
+  postgres:
+    image: {{ PLANKA_POSTGRES_IMAGE }}
+    container_name: planka-postgres
+    restart: unless-stopped
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=planka
+      - POSTGRES_HOST_AUTH_METHOD=trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d planka"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - default

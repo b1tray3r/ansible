@@ -1,0 +1,27 @@
+services:
+  forgejo:
+    container_name: forgejo
+    image: {{ FORGEJO_IMAGE }}
+    environment:
+      - USER=git
+      - USER_UID=1000
+      - USER_GID=1000
+    volumes:
+      - forgejo-data:/data
+    restart: unless-stopped
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.forgejo.entrypoints=internal-https
+      - traefik.http.routers.forgejo.rule=Host(`forgejo.home.borgardt.me`)
+      - traefik.http.routers.forgejo.tls=true
+      - traefik.http.routers.forgejo.tls.certresolver=letsencrypt
+      - traefik.http.routers.forgejo.tls.options=default
+      - traefik.http.services.forgejo.loadbalancer.server.port=3000
+volumes:
+  forgejo-data: null
+networks:
+  internal:
+    external: true

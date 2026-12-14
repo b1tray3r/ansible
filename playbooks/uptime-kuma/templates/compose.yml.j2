@@ -1,0 +1,21 @@
+services:
+  uptime-kuma:
+    restart: always
+    volumes:
+      - /media/2tb1/docker/stacks/uptimekuma/data:/app/data
+    container_name: uptime-kuma
+    image: {{ UPTIME_KUMA_IMAGE }}
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.uptk.entrypoints=internal-https
+      - traefik.http.routers.uptk.rule=Host(`up.home.borgardt.me`)
+      - traefik.http.routers.uptk.tls=true
+      - traefik.http.routers.uptk.tls.certresolver=letsencrypt
+      - traefik.http.routers.uptk.tls.options=default
+      - traefik.http.services.uptk.loadbalancer.server.port=3001
+networks:
+  internal:
+    external: true

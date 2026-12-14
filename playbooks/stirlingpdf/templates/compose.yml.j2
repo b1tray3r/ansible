@@ -1,0 +1,26 @@
+services:
+  stirling-pdf:
+    image: {{ STIRLINGPDF_IMAGE }}
+    restart: unless-stopped
+    volumes:
+      - /media/2tb1/docker/stacks/stirlingpdf/data/extraConfigs:/configs
+      - /media/2tb1/docker/stacks/stirlingpdf/data/customFiles:/customFiles/
+      - /media/2tb1/docker/stacks/stirlingpdf/data/logs:/logs/
+    environment:
+      - DOCKER_ENABLE_SECURITY=false
+      - INSTALL_BOOK_AND_ADVANCED_HTML_OPS=false
+      - LANGS=de_DE
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.pdf.entrypoints=internal-https
+      - traefik.http.routers.pdf.rule=Host(`pdf.home.borgardt.me`)
+      - traefik.http.routers.pdf.tls=true
+      - traefik.http.routers.pdf.tls.certresolver=letsencrypt
+      - traefik.http.routers.pdf.tls.options=default
+      - traefik.http.services.pdf.loadbalancer.server.port=8080
+    networks:
+      - internal
+networks:
+  internal:
+    external: true

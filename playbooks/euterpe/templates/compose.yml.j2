@@ -1,0 +1,25 @@
+services:
+  euterpe:
+    image: {{ EUTERPE_IMAGE }}
+    container_name: euterpe
+    restart: unless-stopped
+    ports:
+      - "8080:9996"
+    volumes:
+      - ./data:/root
+      - /media/8tb2/music:/root/Music:ro
+    networks:
+      - internal
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: internal
+      traefik.http.routers.euterpe.entrypoints: internal-https
+      traefik.http.routers.euterpe.rule: "Host(`music.home.borgardt.me`)"
+      traefik.http.routers.euterpe.tls: "true"
+      traefik.http.routers.euterpe.tls.certresolver: letsencrypt
+      traefik.http.routers.euterpe.tls.options: default
+      traefik.http.services.euterpe.loadbalancer.server.port: "9996"
+
+networks:
+  internal:
+    external: true

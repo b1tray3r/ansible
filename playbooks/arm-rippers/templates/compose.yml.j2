@@ -1,0 +1,28 @@
+services:
+  automatic-ripping-machine:
+    ports:
+      - 8081:8080
+    environment:
+      - ARM_UID=1001
+      - ARM_GID=1001
+    volumes:
+      - /media/2tb1/docker/stacks/arm-rippers/data:/home/arm
+      - /media/2tb1/docker/stacks/arm-rippers/data/Music:/home/arm/Music
+      - /media/2tb1/docker/stacks/arm-rippers/data/logs:/home/arm/logs
+      - /media/2tb1/docker/stacks/arm-rippers/data/media:/home/arm/media
+      - /media/2tb1/docker/stacks/arm-rippers/data/config:/etc/arm/config
+    devices:
+      - /dev/sr0:/dev/sr0
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+    privileged: true
+    restart: always
+    container_name: arm-rippers
+    image: {{ ARM_RIPPERS_IMAGE }}
+    networks:
+      - internal
+networks:
+  internal:
+    external: true

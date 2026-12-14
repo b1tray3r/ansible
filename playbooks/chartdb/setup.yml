@@ -1,0 +1,58 @@
+---
+# chartdb — ChartDB database diagram editor.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/chartdb/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: chartdb stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    chartdb_dir: "{{ HOMELAB_STACKS_ROOT }}/chartdb"
+    chartdb_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    chartdb_pull: always
+    chartdb_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ chartdb_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ chartdb_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose chartdb
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ chartdb_dir }}"
+        docker_host: "{{ chartdb_docker_host }}"
+        state: present
+        pull: "{{ chartdb_pull }}"
+        recreate: "{{ chartdb_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose chartdb
+      ansible.builtin.command:
+        cmd: docker compose -f {{ chartdb_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ chartdb_dir }}"
+      environment:
+        DOCKER_HOST: "{{ chartdb_docker_host }}"

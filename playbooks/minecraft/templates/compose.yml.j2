@@ -1,0 +1,20 @@
+services:
+  minecraft-server:
+    image: {{ MINECRAFT_IMAGE }}
+    restart: unless-stopped
+    container_name: minecraft-server
+    environment:
+      EULA: "TRUE"
+      SERVER_NAME: Fuchsbau
+      MOTD: Welcome to my server
+      GAMEMODE: creative
+      LEVEL_SEED: 2416761687223174816
+      ONLINE_MODE: false
+      ENABLE_LAN_VISIBILITY: true
+      DIFFICULTY: normal
+    network_mode: host
+    # ponytail: host net needed, NetherNet/WebRTC uses dynamic UDP ports
+    #ports:
+      #- 19132:19132/udp
+    volumes:
+      - /media/2tb1/docker/stacks/minecraft/data/config:/data

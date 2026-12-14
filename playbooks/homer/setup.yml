@@ -1,0 +1,58 @@
+---
+# homer — Homer dashboard.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/homer/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: homer stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    homer_dir: "{{ HOMELAB_STACKS_ROOT }}/homer"
+    homer_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    homer_pull: always
+    homer_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ homer_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ homer_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose homer
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ homer_dir }}"
+        docker_host: "{{ homer_docker_host }}"
+        state: present
+        pull: "{{ homer_pull }}"
+        recreate: "{{ homer_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose homer
+      ansible.builtin.command:
+        cmd: docker compose -f {{ homer_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ homer_dir }}"
+      environment:
+        DOCKER_HOST: "{{ homer_docker_host }}"

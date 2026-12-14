@@ -1,0 +1,19 @@
+services:
+  it-tools:
+    image: {{ IT_TOOLS_IMAGE }}
+    restart: unless-stopped  # Ensures the container restarts unless it is explicitly stopped.
+    container_name: it-tools  # Custom name for the container.
+    networks:
+      - internal
+    labels:
+    - traefik.docker.network=internal
+    - traefik.enable=true
+    - traefik.http.routers.tools.entrypoints=internal-https
+    - traefik.http.routers.tools.rule=Host(`tools.home.borgardt.me`)
+    - traefik.http.routers.tools.tls=true
+    - traefik.http.routers.tools.tls.certresolver=letsencrypt
+    - traefik.http.routers.tools.tls.options=default
+    - traefik.http.services.tools.loadbalancer.server.port=80
+networks:
+  internal:
+    external: true

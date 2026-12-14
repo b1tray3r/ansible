@@ -1,0 +1,58 @@
+---
+# vacuula — Vacuula download automation.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/vacuula/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: vacuula stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    vacuula_dir: "{{ HOMELAB_STACKS_ROOT }}/vacuula"
+    vacuula_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    vacuula_pull: always
+    vacuula_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ vacuula_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ vacuula_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose vacuula
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ vacuula_dir }}"
+        docker_host: "{{ vacuula_docker_host }}"
+        state: present
+        pull: "{{ vacuula_pull }}"
+        recreate: "{{ vacuula_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose vacuula
+      ansible.builtin.command:
+        cmd: docker compose -f {{ vacuula_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ vacuula_dir }}"
+      environment:
+        DOCKER_HOST: "{{ vacuula_docker_host }}"

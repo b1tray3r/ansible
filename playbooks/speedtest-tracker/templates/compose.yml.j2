@@ -1,0 +1,23 @@
+services:
+  speedtest-tracker:
+    container_name: speedtest-tracker
+    env_file:
+      - .env
+    volumes:
+      - /media/2tb1/docker/stacks/speedtest-tracker/data/:/data
+    networks:
+      - internal
+    image: {{ SPEEDTEST_TRACKER_IMAGE }}
+    restart: unless-stopped
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.speedtest.entrypoints=internal-https
+      - traefik.http.routers.speedtest.rule=Host(`speedtest.home.borgardt.me`)
+      - traefik.http.routers.speedtest.tls=true
+      - traefik.http.routers.speedtest.tls.certresolver=letsencrypt
+      - traefik.http.routers.speedtest.tls.options=default
+      - traefik.http.services.speedtest.loadbalancer.server.port=80
+networks:
+  internal:
+    external: true

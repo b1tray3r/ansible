@@ -1,0 +1,17 @@
+services:
+  chartdb:
+    image: {{ CHARTDB_IMAGE }}
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.chartdb.entrypoints=internal-https
+      - traefik.http.routers.chartdb.rule=Host(`dbml.home.borgardt.me`)
+      - traefik.http.routers.chartdb.tls=true
+      - traefik.http.routers.chartdb.tls.certresolver=letsencrypt
+      - traefik.http.routers.chartdb.tls.options=default
+      - traefik.http.services.chartdb.loadbalancer.server.port=80
+networks:
+  internal:
+    external: true

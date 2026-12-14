@@ -1,0 +1,30 @@
+services:
+  vacuula:
+    container_name: vacuula
+    image: {{ VACUULA_IMAGE }}
+    environment:
+      # edit based on your needs
+      - GEN4_PORT=3443
+      - VACUULA_PORT=80
+      - GEN3_ENABLED=True
+      - GEN4_ENABLED=True
+      - MDNS_ENABLED=True
+    volumes:
+      - vacuula-data:/server/data
+    restart: unless-stopped
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.vacuula.entrypoints=internal-https
+      - traefik.http.routers.vacuula.rule=Host(`vacuula.home.borgardt.me`)
+      - traefik.http.routers.vacuula.tls=true
+      - traefik.http.routers.vacuula.tls.certresolver=letsencrypt
+      - traefik.http.routers.vacuula.tls.options=default
+      - traefik.http.services.vacuula.loadbalancer.server.port=80
+volumes:
+  vacuula-data: null
+networks:
+  internal:
+    external: true

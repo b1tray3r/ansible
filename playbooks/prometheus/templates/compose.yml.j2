@@ -1,0 +1,192 @@
+version: "3.9"
+
+configs:
+  prometheus_config:
+    content: |
+      global:
+        scrape_interval: 5s
+
+      scrape_configs:
+        - job_name: 'node-exporter'
+          static_configs:
+            - targets:
+                - node-exporter:9100
+
+  promtail_config:
+    content: |
+      server:
+        http_listen_port: 9080
+        grpc_listen_port: 0
+
+      positions:
+        filename: /tmp/positions.yaml
+
+      clients:
+        - url: http://loki:3100/loki/api/v1/push
+
+      scrape_configs:
+        - job_name: system
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: varlogs
+                host: docker
+                __path__: /var/log/*log
+
+        - job_name: docker
+          docker_sd_configs:
+            - host: unix:///var/run/docker.sock
+              refresh_interval: 5s
+
+          pipeline_stages:
+            - docker: {}
+
+          relabel_configs:
+            - source_labels:
+                - __meta_docker_container_name
+              regex: '/(.*)'
+              target_label: container
+
+            - source_labels:
+                - __meta_docker_container_label_com_docker_compose_service
+              target_label: compose_service
+
+            - source_labels:
+                - __meta_docker_container_label_com_docker_compose_project
+              target_label: compose_project
+
+            - source_labels:
+                - __meta_docker_container_image
+              target_label: image
+
+            - source_labels:
+                - __meta_docker_container_log_stream
+              target_label: stream
+
+services:
+  prometheus:
+    image: {{ PROMETHEUS_IMAGE }}
+    container_name: prometheus
+    restart: unless-stopped
+
+    ports:
+      - "9090:9090"
+
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+
+    # podman's docker-compatible socket: the docker_sd job above reads it as
+    # /var/run/docker.sock. Mounting docker's own socket would scrape the
+    # pre-migration container set.
+    volumes:
+      - /run/user/901/podman/podman.sock:/var/run/docker.sock:ro
+
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.prom.entrypoints=internal-https
+      - traefik.http.routers.prom.rule=Host(`prometheus.home.borgardt.me`)
+      - traefik.http.routers.prom.tls=true
+      - traefik.http.routers.prom.tls.certresolver=letsencrypt
+      - traefik.http.routers.prom.tls.options=default
+      - traefik.http.services.prom.loadbalancer.server.port=9090
+
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+        uid: "65534"
+        gid: "65534"
+        mode: 0444
+
+    depends_on:
+      - node-exporter
+
+  grafana:
+    image: {{ PROMETHEUS_GRAFANA_IMAGE }}
+    container_name: grafana
+    restart: unless-stopped
+
+    ports:
+      - "9200:3000"
+
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+
+    volumes:
+      - grafana-storage:/var/lib/grafana
+
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.grafana.entrypoints=internal-https
+      - traefik.http.routers.grafana.rule=Host(`grafana.home.borgardt.me`)
+      - traefik.http.routers.grafana.tls=true
+      - traefik.http.routers.grafana.tls.certresolver=letsencrypt
+      - traefik.http.routers.grafana.tls.options=default
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
+
+    depends_on:
+      - prometheus
+      - loki
+
+  loki:
+    image: {{ PROMETHEUS_LOKI_IMAGE }}
+    container_name: loki
+    restart: unless-stopped
+
+    ports:
+      - "3100:3100"
+
+    command: -config.file=/etc/loki/local-config.yaml
+
+    volumes:
+      - loki-data:/loki
+
+  promtail:
+    image: {{ PROMETHEUS_PROMTAIL_IMAGE }}
+    container_name: promtail
+    restart: unless-stopped
+
+    command: -config.file=/etc/promtail/config.yml
+
+    configs:
+      - source: promtail_config
+        target: /etc/promtail/config.yml
+
+    volumes:
+      - /var/log:/var/log:ro
+      - /run/user/901/podman/podman.sock:/var/run/docker.sock:ro
+      - /tmp:/tmp
+
+    depends_on:
+      - loki
+
+  node-exporter:
+    image: {{ PROMETHEUS_NODE_EXPORTER_IMAGE }}
+    container_name: node-exporter
+    restart: unless-stopped
+
+    ports:
+      - "9100:9100"
+
+    command:
+      - --path.rootfs=/host
+
+    pid: host
+
+    volumes:
+      - /:/host:ro,rslave
+
+  redis:
+    image: {{ PROMETHEUS_REDIS_IMAGE }}
+    container_name: redis
+    restart: unless-stopped
+
+    ports:
+      - "6379:6379"
+
+volumes:
+  grafana-storage:
+  loki-data:
+
+networks: {}

@@ -1,0 +1,58 @@
+---
+# homepage — gethomepage start page.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/homepage/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: homepage stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    homepage_dir: "{{ HOMELAB_STACKS_ROOT }}/homepage"
+    homepage_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    homepage_pull: always
+    homepage_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ homepage_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ homepage_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose homepage
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ homepage_dir }}"
+        docker_host: "{{ homepage_docker_host }}"
+        state: present
+        pull: "{{ homepage_pull }}"
+        recreate: "{{ homepage_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose homepage
+      ansible.builtin.command:
+        cmd: docker compose -f {{ homepage_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ homepage_dir }}"
+      environment:
+        DOCKER_HOST: "{{ homepage_docker_host }}"

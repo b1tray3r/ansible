@@ -1,0 +1,21 @@
+services:
+  homelab-hub:
+    image: {{ HOMELAB_HUB_IMAGE }}
+    container_name: homelab-hub
+    volumes:
+      - /media/2tb1/docker/stacks/homelabhub/data:/data
+    restart: unless-stopped
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.hlh.entrypoints=internal-https
+      - traefik.http.routers.hlh.rule=Host(`hlh.home.borgardt.me`)
+      - traefik.http.routers.hlh.tls=true
+      - traefik.http.routers.hlh.tls.certresolver=letsencrypt
+      - traefik.http.routers.hlh.tls.options=default
+      - traefik.http.services.hlh.loadbalancer.server.port=8000
+networks:
+  internal:
+    external: true

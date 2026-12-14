@@ -1,0 +1,118 @@
+# timeflow — backend + frontend + the app's MariaDB + the MCP door.
+#
+# This host also runs `timeflow-db` (old-generation app, its own consumers):
+# it is NOT part of this stack and must stay untouched. This stack's database
+# is `timeflow-app-db`.
+#
+# The three app images are built from git.borgardt.me/timeflow/<repo> and
+# pushed to oci.borgardt.me (zot on hetzner-fsn1-4tb), tagged deploy-YYYYMMDD.
+# Rebuild + push there, bump the tags below, commit — the reconcile cron
+# deploys.
+name: timeflow
+
+services:
+  app-db:
+    image: {{ TIMEFLOW_APP_DB_IMAGE }}
+    container_name: timeflow-app-db
+    restart: unless-stopped
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: timeflow
+      MARIADB_USER: timeflow
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    networks:
+      - timeflow
+    volumes:
+      - app-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+
+  backend:
+    image: {{ TIMEFLOW_BACKEND_IMAGE }}
+    container_name: timeflow-backend
+    restart: unless-stopped
+    depends_on:
+      app-db:
+        condition: service_healthy
+    environment:
+      APP_PORT: "20081"
+      DB_HOST: app-db
+      DB_PORT: "3306"
+      DB_USER: timeflow
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: timeflow
+      CREDENTIALS_KEY: ${CREDENTIALS_KEY}
+    networks:
+      - timeflow
+      - internal
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.timeflow-api.entrypoints=internal-https
+      - traefik.http.routers.timeflow-api.rule=Host(`timeflow-api.home.borgardt.me`)
+      - traefik.http.routers.timeflow-api.tls=true
+      - traefik.http.routers.timeflow-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.timeflow-api.tls.options=default
+      - traefik.http.routers.timeflow-api.service=timeflow-api
+      - traefik.http.services.timeflow-api.loadbalancer.server.port=20081
+
+  frontend:
+    image: {{ TIMEFLOW_FRONTEND_IMAGE }}
+    container_name: timeflow-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: "20093"
+      BACKEND_URL: http://backend:20081
+      BACKEND_TOKEN: ${BACKEND_TOKEN}
+    networks:
+      - timeflow
+      - internal
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.timeflow.entrypoints=internal-https
+      - traefik.http.routers.timeflow.rule=Host(`timeflow.home.borgardt.me`)
+      - traefik.http.routers.timeflow.tls=true
+      - traefik.http.routers.timeflow.tls.certresolver=letsencrypt
+      - traefik.http.routers.timeflow.tls.options=default
+      - traefik.http.routers.timeflow.service=timeflow
+      - traefik.http.services.timeflow.loadbalancer.server.port=20093
+
+  mcp:
+    image: {{ TIMEFLOW_MCP_IMAGE }}
+    container_name: timeflow-mcp
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      MCP_PORT: "20094"
+      TIMEFLOW_URL: http://backend:20081
+      TIMEFLOW_TOKEN: ${TIMEFLOW_TOKEN}
+      MCP_TOKEN: ${MCP_TOKEN}
+    networks:
+      - timeflow
+      - internal
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.timeflow-mcp.entrypoints=internal-https
+      - traefik.http.routers.timeflow-mcp.rule=Host(`timeflow-mcp.home.borgardt.me`)
+      - traefik.http.routers.timeflow-mcp.tls=true
+      - traefik.http.routers.timeflow-mcp.tls.certresolver=letsencrypt
+      - traefik.http.routers.timeflow-mcp.tls.options=default
+      - traefik.http.routers.timeflow-mcp.service=timeflow-mcp
+      - traefik.http.services.timeflow-mcp.loadbalancer.server.port=20094
+
+networks:
+  timeflow:
+  internal:
+    external: true
+
+volumes:
+  app-db-data:

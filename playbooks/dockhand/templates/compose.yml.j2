@@ -1,0 +1,29 @@
+services:
+  dockhand:
+    image: {{ DOCKHAND_IMAGE }}
+    container_name: dockhand
+    restart: unless-stopped
+    ports:
+      - 3000:3000
+    volumes:
+      # Luna's rootless podman socket (docker-compatible API): dockhand manages the
+      # containers that now all run under luna's podman, not dockerd.
+      - /run/user/901/podman/podman.sock:/var/run/docker.sock
+      - /media/2tb1/docker/stacks:/stacks
+      - /media/2tb1/docker/stacks/dockhand/data:/app/data
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.dockhand.entrypoints=internal-https
+      - traefik.http.routers.dockhand.rule=Host(`docker.home.borgardt.me`)
+      - traefik.http.routers.dockhand.tls=true
+      - traefik.http.routers.dockhand.tls.certresolver=letsencrypt
+      - traefik.http.routers.dockhand.tls.options=default
+      - traefik.http.services.dockhand.loadbalancer.server.port=3000
+networks:
+  internal:
+    external: true
+volumes:
+  dockhand_data: null

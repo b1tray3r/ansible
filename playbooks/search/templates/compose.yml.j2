@@ -1,0 +1,34 @@
+services:
+  search:
+    image: {{ SEARCH_IMAGE }}
+    container_name: search
+    restart: unless-stopped
+    volumes:
+      - /media/2tb1/docker/stacks/search/data:/home/perplexica/data
+    networks:
+      - internal
+    labels:
+      - traefik.docker.network=internal
+      - traefik.enable=true
+      - traefik.http.routers.search.entrypoints=internal-https
+      - traefik.http.routers.search.rule=Host(`search.home.borgardt.me`)
+      - traefik.http.routers.search.tls=true
+      - traefik.http.routers.search.tls.certresolver=letsencrypt
+      - traefik.http.routers.search.tls.options=default
+      - traefik.http.routers.search.service=search
+      - traefik.http.services.search.loadbalancer.server.port=3000
+      # Agent API: SearXNG JSON on same host under /searxng -> container port 8080
+      # Example: https://search.home.borgardt.me/searxng/search?q=test&format=json
+      - traefik.http.routers.search-searxng.entrypoints=internal-https
+      - traefik.http.routers.search-searxng.rule=Host(`search.home.borgardt.me`) && PathPrefix(`/searxng`)
+      - traefik.http.routers.search-searxng.priority=100
+      - traefik.http.routers.search-searxng.tls=true
+      - traefik.http.routers.search-searxng.tls.certresolver=letsencrypt
+      - traefik.http.routers.search-searxng.tls.options=default
+      - traefik.http.routers.search-searxng.service=search-searxng
+      - traefik.http.routers.search-searxng.middlewares=searxng-strip
+      - traefik.http.middlewares.searxng-strip.stripprefix.prefixes=/searxng
+      - traefik.http.services.search-searxng.loadbalancer.server.port=8080
+networks:
+  internal:
+    external: true

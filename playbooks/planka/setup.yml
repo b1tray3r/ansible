@@ -1,0 +1,58 @@
+---
+# planka — Planka kanban board.
+#
+#   ansible-playbook -i inventories/hosts.yml playbooks/planka/setup.yml
+#
+# Converted from the homelab compose stack (rootless podman, user luna on
+# 172.25.0.111). The compose file renders from templates/ into the stack dir;
+# the stack's .env (host-only, mode 0600) is referenced by the compose file and
+# never shipped by this playbook. Re-running is idempotent.
+
+- name: planka stack
+  hosts: homelab
+  become: true
+  become_user: "{{ HOMELAB_STACK_OWNER }}"   # rootless podman runs as luna
+  gather_facts: false
+
+  vars:
+    planka_dir: "{{ HOMELAB_STACKS_ROOT }}/planka"
+    planka_docker_host: "{{ HOMELAB_PODMAN_SOCKET }}"
+    planka_pull: always
+    planka_recreate: auto
+
+  tasks:
+    - name: Ensure the stack directory exists
+      ansible.builtin.file:
+        path: "{{ planka_dir }}"
+        state: directory
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0775"
+
+    - name: Render the compose file
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ planka_dir }}/compose.yml"
+        owner: "{{ HOMELAB_STACK_OWNER }}"
+        group: "{{ HOMELAB_STACK_GROUP }}"
+        mode: "0644"
+      notify: Recompose planka
+
+    - name: Deploy the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ planka_dir }}"
+        docker_host: "{{ planka_docker_host }}"
+        state: present
+        pull: "{{ planka_pull }}"
+        recreate: "{{ planka_recreate }}"
+        remove_orphans: true
+        wait: true
+        wait_timeout: 180
+
+  handlers:
+    - name: Recompose planka
+      ansible.builtin.command:
+        cmd: docker compose -f {{ planka_dir }}/compose.yml up -d --remove-orphans
+        chdir: "{{ planka_dir }}"
+      environment:
+        DOCKER_HOST: "{{ planka_docker_host }}"

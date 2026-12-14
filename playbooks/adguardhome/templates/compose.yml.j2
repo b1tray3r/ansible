@@ -1,0 +1,23 @@
+services:
+  adguardhome:
+    image: {{ ADGUARDHOME_IMAGE }}
+    container_name: adguardhome
+    restart: unless-stopped
+    # Host networking: podman's userspace port proxy is not acceptable for the
+    # LAN's DNS (UDP/53 for every client on the network). AdGuard is configured
+    # (data/confdir/AdGuardHome.yaml) to listen on 172.25.0.111:53 only, so it
+    # does not collide with aardvark-dns on the podman network gateways, and the
+    # UI binds :8101 so it does not collide with Traefik on :80.
+    network_mode: host
+    volumes:
+      - /media/2tb1/docker/stacks/adguardhome/data/workdir:/opt/adguardhome/work
+      - /media/2tb1/docker/stacks/adguardhome/data/confdir:/opt/adguardhome/conf
+    labels:
+      - traefik.docker.network=bridge
+      - traefik.enable=true
+      - traefik.http.routers.agh.entrypoints=internal-https
+      - traefik.http.routers.agh.rule=Host(`agh.home.borgardt.me`)
+      - traefik.http.routers.agh.tls=true
+      - traefik.http.routers.agh.tls.certresolver=letsencrypt
+      - traefik.http.routers.agh.tls.options=default
+      - traefik.http.services.agh.loadbalancer.server.port=8101

@@ -1,0 +1,81 @@
+networks:
+  external:
+    external: false
+    name: external
+  internal:
+    external: false
+    name: internal
+services:
+  traefik:
+    image: {{ TRAEFIK_IMAGE }}
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - --log.level=DEBUG
+      # v3 needs --api=true as well: --api.dashboard=true alone gives a router
+      # on api@internal whose mux answers "404 page not found" (what the
+      # homepage traefik widget hits).
+      - --api=true
+      - --api.insecure=false
+      - --api.dashboard=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.internal-http=true
+      - --entrypoints.internal-http.address=:80
+      - --entrypoints.internal-http.http.redirections.entrypoint.to=internal-https
+      - --entrypoints.internal-http.http.redirections.entrypoint.scheme=https
+      - --entrypoints.internal-https=true
+      - --entrypoints.internal-https.address=:443
+      - --entrypoints.external-http=true
+      - --entrypoints.external-http.address=:8000
+      - --entrypoints.external-http.http.redirections.entrypoint.to=external-https
+      - --entrypoints.external-http.http.redirections.entrypoint.scheme=https
+      - --entrypoints.external-https=true
+      - --entrypoints.external-https.address=:4443
+      - --certificatesresolvers.letsencrypt.acme.email=alexander.borgardt@gmail.com
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme.json
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=ionos
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.delayBeforeCheck=0
+      # AdGuard rewrites *.home.borgardt.me, hiding _acme-challenge TXT records
+      # from the propagation check -> renewals time out. Ask the IONOS authoritative
+      # NS directly (public resolvers can negative-cache the fresh record).
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=ns1064.ui-dns.com:53,ns1039.ui-dns.biz:53
+      - --providers.file.filename=/dynamic.yml
+    # Rootless networking. The internal/external bridges live inside luna's
+    # rootless netns, so a host-network traefik cannot route to the container
+    # IPs (10.89.5.x / 10.89.8.x) -- every vhost timed out. Attach traefik to
+    # both bridges it already routes through and publish :80/:443/:8000/:4443
+    # via rootlessport; unlike the old rootful conmon proxy, rootlessport
+    # answers LAN clients as well.
+    networks:
+      - internal
+      - external
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8000:8000"
+      - "4443:4443"
+    env_file:
+      - ./data/.env
+    volumes:
+      # Big-bang cutover: the whole fleet now lives on podman, so the docker
+      # provider talks to podman's docker-compatible API socket. Luna's ROOTLESS
+      # podman socket (her uid 901) -- every container is discovered there now.
+      - /run/user/901/podman/podman.sock:/var/run/docker.sock:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /media/2tb1/docker/stacks/traefik/data/acme.json:/acme.json
+      - /media/2tb1/docker/stacks/traefik/data/dynamic.yml:/dynamic.yml
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=internal
+      - traefik.http.routers.traefik.entrypoints=internal-https
+      - traefik.http.routers.traefik.tls=true
+      - traefik.http.routers.traefik.tls.certresolver=letsencrypt
+      - traefik.http.routers.traefik.rule=Host(`proxy.home.borgardt.me`) && (PathPrefix(`/api`) || PathPrefix(`/dashboard`))
+      - traefik.http.routers.traefik.service=api@internal
+      # The docker provider builds a per-container default service and errors out
+      # ("service traefik-traefik: port is missing") without it, which drops the
+      # router -> dashboard/API answered 404. The router itself targets
+      # api@internal, so the port is only a placeholder.
+      - traefik.http.services.traefik.loadbalancer.server.port=8080
+      - traefik.http.routers.traefik.tls.options=default
